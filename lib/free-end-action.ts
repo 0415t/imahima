@@ -80,11 +80,14 @@ export function createExtendClient(options: {
             await (options.sleep ?? (milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds))))(retryDelays[attempt]);
             continue;
           }
-          // 別ハンドラで処理済みの場合もDBから再取得する。
-          options.onChanged();
           if (errorBody && typeof errorBody === 'object' && 'code' in errorBody && errorBody.code === 'free-timer-limit') {
+            // A refresh subscriber must not change a terminal API result into a retryable failure.
+            try { options.onChanged(); }
+            catch (error: unknown) { console.error('[availability] 状態更新の通知に失敗しました:', error); }
             return { ok: false, reason: 'timer-limit' };
           }
+          // 別ハンドラで処理済みの場合もDBから再取得する。
+          options.onChanged();
           return { ok: false, reason: 'conflict' };
         }
         if (!response.ok) return { ok: false, reason: 'server-error' };

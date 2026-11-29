@@ -3,9 +3,10 @@ import { spawn, execFileSync } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { Agent, request as httpRequest } from 'node:http';
+import { once } from 'node:events';
 import { test } from 'node:test';
 import { cleanEnv, createStack, waitFor } from './helpers/issue36-stack.mjs';
-import { stopIssue36Server } from './helpers/issue36-process.mjs';
+import { cleanupCustomTimer } from './helpers/custom-timer-cleanup.mjs';
 import { loadMigrationLedger } from '../scripts/db/ledger.mjs';
 import { transactionBody } from '../verification/issue35/sql-transactions.mjs';
 
@@ -281,11 +282,8 @@ for (const scenario of ['fresh-39', 'upgrade-38-to-39']) {
       report.status = 'passed';
     } finally {
       try {
-        if (server) {
-          const stopped = await stopIssue36Server(server.child, server.done, server.ended);
-          assert.equal(stopped.code, 0, 'Production server cleanup failed');
-        }
-        agent.destroy(); await stack.stop(); report.cleanup = 'passed';
+        await cleanupCustomTimer({ server, agent, stack });
+        report.cleanup = 'passed';
       } catch (error) { report.cleanup = 'failed'; throw error; }
       finally {
         report.logHashesAfter = logHashes();
@@ -296,3 +294,43 @@ for (const scenario of ['fresh-39', 'upgrade-38-to-39']) {
     }
   });
 }
+
+test('custom timer cleanup removes a real isolated stack after an abnormal server exit', { timeout: 120000 }, async t => {
+  const stack = createStack(t.signal);
+  const agent = new Agent({ proxyEnv: {} });
+  const report = { status: 'running', serverExit: null, agentDestroyed: false, stackStopped: false,
+    containersRemoved: false, networkRemoved: false };
+  const directory = '.runtime/coderabbit-timer';
+  mkdirSync(directory, { recursive: true });
+  try {
+    await stack.start();
+    const run = stack.query("select shobj_description(oid,'pg_database') from pg_database where datname=current_database()");
+    assert.match(run, /^[a-f0-9-]{36}$/);
+    const inventory = kind => execFileSync('docker', kind === 'container'
+      ? ['ps', '-aq', '--filter', `label=imahima.issue36.run=${run}`]
+      : ['network', 'ls', '-q', '--filter', `label=imahima.issue36.run=${run}`],
+    { env: cleanEnv, encoding: 'utf8' }).trim();
+    assert.notEqual(inventory('container'), ''); assert.notEqual(inventory('network'), '');
+    // Real HTTP child, with a deliberate nonzero exit after it has bound loopback.
+    const child = spawn(process.execPath, ['-e',
+      "const s=require('node:http').createServer();s.listen(0,'127.0.0.1',()=>s.close(()=>process.exit(23)));"],
+    { env: cleanEnv, windowsHide: true, stdio: 'ignore' });
+    const [code, signal] = await once(child, 'close');
+    report.serverExit = code; assert.equal(code, 23);
+    await assert.rejects(cleanupCustomTimer({
+      server: { child, done: Promise.resolve({ code, signal }), ended: true },
+      agent: { destroy() { agent.destroy(); report.agentDestroyed = true; } },
+      stack: { async stop() { await stack.stop(); report.stackStopped = true; } },
+    }), error => error.code === 'ERR_ASSERTION' && error.actual === 23);
+    assert.equal(report.agentDestroyed, true); assert.equal(report.stackStopped, true);
+    assert.equal(inventory('container'), ''); report.containersRemoved = true;
+    assert.equal(inventory('network'), ''); report.networkRemoved = true;
+    report.status = 'passed';
+  } finally {
+    // Recovery also runs if startup or an assertion fails before the expected cleanup.
+    try { agent.destroy(); } finally {
+      try { await stack.stop(); }
+      finally { writeFileSync(`${directory}/cleanup-fault.json`, JSON.stringify(report, null, 2) + '\n'); }
+    }
+  }
+});

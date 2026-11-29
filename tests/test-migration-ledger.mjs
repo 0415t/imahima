@@ -11,6 +11,15 @@ import { loadMigrationLedger } from '../scripts/db/ledger.mjs';
 const originalLedger = new URL('../supabase/management/migration-ledger.json', import.meta.url);
 const originalMigrations = new URL('../supabase/migrations/', import.meta.url);
 
+test('custom timer rollout requires new API, drained old API, then migration before feature exposure', () => {
+  const entry = loadMigrationLedger().find(entry => entry.version === '20261210000000');
+  assert.ok(entry);
+  const requirements = entry.apply.preconditions.join('\n');
+  assert.match(requirements, /Deploy the new API.*409.*free-timer-limit.*before applying/i);
+  assert.match(requirements, /Confirm.*old API.*drained.*stopped.*before applying/i);
+  assert.match(requirements, /Do not expose.*until both.*API.*database.*updated/i);
+});
+
 function unusedVersion(entries) {
   const versions = new Set(entries.map(({version}) => version));
   let version = 20990101000000n;

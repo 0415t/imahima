@@ -696,7 +696,10 @@
         "role": "postgres",
         "transaction": "required",
         "preconditions": [
-          "Apply prior timer and notification hardening migrations; preserve existing RPC owners and execute grants; do not apply to shared DB without approval"
+          "Apply prior timer and notification hardening migrations; preserve existing RPC owners and execute grants; do not apply to shared DB without approval",
+          "Deploy the new API that maps extension-limit errors to HTTP 409 with code free-timer-limit before applying this migration",
+          "Confirm all old API instances are drained and stopped before applying this migration",
+          "Do not expose custom timer duration or the new limit behavior until both the new API and database migration are updated and verified"
         ]
       }
     }

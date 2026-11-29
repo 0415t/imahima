@@ -4,7 +4,7 @@ import * as Notifications from 'expo-notifications';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, Button, Platform, StyleSheet } from 'react-native';
+import { ActivityIndicator, Alert, Button, Platform, StyleSheet } from 'react-native';
 import 'react-native-reanimated';
 
 import { ThemedText } from '@/components/themed-text';
@@ -94,10 +94,19 @@ export default function RootLayout() {
   useEffect(() => {
     if (!userId || Platform.OS === 'web') return;
     let isActive = true;
+    const handledResponses = new Set<string>();
     const processResponse = async (response: Notifications.NotificationResponse) => {
-      if (!isActive) return;
+      const key = `${response.notification.request.identifier}:${response.actionIdentifier}`;
+      if (!isActive || handledResponses.has(key)) return;
       const result = await handleFreeEndAction(response);
-      if (isActive && logoutFlow.revision() === revision && result && (result.ok || result.reason === 'conflict' || result.reason === 'timer-limit' || result.reason === 'not-authenticated')) {
+      if (isActive && logoutFlow.revision() === revision && result && !handledResponses.has(key) &&
+          (result.ok || result.reason === 'conflict' || result.reason === 'timer-limit' || result.reason === 'not-authenticated')) {
+        // Reuse the completed request, including when launch and listener share its promise.
+        handledResponses.add(key);
+        if (!result.ok && result.reason === 'timer-limit') {
+          try { Alert.alert('imahima', '残り時間が24時間を超えるため延長できません。'); }
+          catch (error: unknown) { console.error('[push] 延長結果の表示失敗:', error); }
+        }
         const last = await Notifications.getLastNotificationResponseAsync();
         if (isActive && logoutFlow.revision() === revision &&
             last?.notification.request.identifier === response.notification.request.identifier &&

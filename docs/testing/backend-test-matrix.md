@@ -12,7 +12,7 @@ Lv.1 は単体、Lv.2 はDB結合、Lv.3 は機能結合、Lv.4 はバックエ�
 
 ## 任意時間タイマーの追加検証
 
-この節は `feat/custom-free-timer` の追加範囲。下の過去SHAのマトリクスとは分けて管理する。GitHub Actionsは未実行だが、既存workflowの `npm test` / `npm run test:db` に以下を必須登録している。
+この節は `feat/custom-free-timer` の初回実装範囲。下の過去SHAのマトリクスとは分けて管理する。初回ローカル検証時の結果を以下に保持する。既存workflowの `npm test` / `npm run test:db` に以下を必須登録している。PR #57のCodeRabbit指摘への追加修正と最新結果は次節で管理する。
 
 | ID | 内容・境界 | 実行入口 |
 | --- | --- | --- |
@@ -41,6 +41,28 @@ DBの境界値テストは、rollback専用トランザクション内でイン�
 追加テストの準備段階では、新規グループ参加の成功値を200と誤認していた期待値を既存の201へ修正した。また、既存隔離基盤の固定JWT issuerが製品entrypointの `SUPABASE_URL` 由来のissuerと異なり通知延長が401になったため、このテストに限ってGoTrueのissuerを実際のループバックゲートウェイURLへ合わせるオプションを追加した。認証チェックや製品コードは変更していない。途中の実行ではタイムアウトによる中断もあり、その失敗証跡を残したうえで最終再実行し、両環境とも成功した。各JSONの最終 `status` と `cleanup` を成功判定に使う。最終TAPログは `.runtime/custom-free-timer-integration-final.log`。既存未追跡ログ4本のSHA-256は実行前後で一致した。
 
 全39本の適用・API検証でも通知ワーカーとCronの自動実行は止め、実Pushは送らない。自動OFF関数自体を呼んだ状態遷移を検証する。短時間通知の取りこぼし制約は [API仕様書](../../server/README.md) に明記し、通知方式は変更しない。
+
+## PR #57 CodeRabbit Minor 4件の追加検証
+
+対象は `5c1a3b99de3a4384c0b581280c6f9a4bee4c9c48` に追加した未コミット変更。元のコミットでは [Actions run 46228649956](https://github.com/0415t/imahima/actions/runs/46228649956) のStatic・Offline・DBが成功したが、今回の修正にその成功を転記しない。以下はWindows x64、Node 24.15.0のローカル検証。
+
+| 指摘 / ID | 修正前の再現 | 修正・検証範囲 |
+| --- | --- | --- |
+| 1 / CUSTOM-TIMER-FOREGROUND | 実layoutソースを読み込む回帰テストで、timer-limitでも表示が0回。完了後のリスナー再到着では再リクエストが発生する既存挙動も確認 | 既存の延長結果だけでAlert表示。同じ通知応答を終端結果後に再処理しない。起動時取得とリスナーの同時/遅延到着でもリクエスト1回。表示API失敗時も保存済み応答を消去し、起動effect再登録時は再送しない |
+| 2 / CUSTOM-TIMER-REFRESH | onChangedが同期例外を出すと、両延長クライアントのtimer-limitがserver-errorに変わる | 上限結果を先に分類し、その分岐の更新通知例外だけを隔離。onChangedの呼び出しを維持し、再試行なし。layoutとの結合でも表示・応答消去・再起動時の再送なしを確認 |
+| 3 / CUSTOM-TIMER-ROLLOUT | 旧mainの実APIソースに新RPCの上限エラーを返す依存を注入し、両HTTP経路で500を再現。台帳の順序要件テストも修正前に失敗 | 新APIデプロイ→旧API全台のdrain/停止確認→新migration→両者更新の検証後に機能公開、を39本目のpreconditionsとAPI仕様書へ明記。ファイル名・SQL本文・依存関係・SQLハッシュは変更しない |
+| 4 / CUSTOM-TIMER-CLEANUP | 修正前の実finallyブロックを抽出し、終了code 23を注入するとagent.destroy/stack.stopがともに未呼出となることをスタブで再現（実リソースを残す再現はしない） | 各後片付けを独立して試行し、元の終了異常を伝播。複数失敗は元のエラーを先頭に保持したAggregateError。終了拒否・agent/stack失敗のOffline障害注入と、実HTTP子プロセスのcode 23＋実隔離スタックでの削除検証を追加 |
+
+| 検証 | 結果・証跡 |
+| --- | --- |
+| 修正前 | 通知系26件中5件が狙いどおり失敗。台帳順序要件も失敗。`.runtime/coderabbit-timer/before-notifications.log`、`before-ledger.log`、`before-rollout-cleanup.json` |
+| 対象回帰 | `test-free-end-action.ts`、`test-notification-runtime.ts`、`test-migration-ledger.mjs`、`test-issue36-process.mjs` の43件成功、失敗/取消/skip/TODOなし。`.runtime/coderabbit-timer/after-targeted.log` |
+| Offline全体 | 22ファイル・378件成功、失敗/取消/skip/TODOなし。`.runtime/coderabbit-timer/offline/report.json` |
+| DB | setup 17項目・SQL 7本・並行5ケース成功、cleanup成功。`.runtime/coderabbit-timer/db/report.json` |
+| Static / 台帳 | `npm run typecheck`、`npm run lint`、`node scripts/db/ledger.mjs`、`git diff --check` 成功。ローカルの `node_modules/expo/tsconfig.base.json` を解決でき、CodeRabbit環境の設定ファイル不足は再現しない |
+| 実HTTP→DB / 実障害注入 | 26件成功、失敗/取消/skip/TODOなし。全39本適用・38→39更新・57関数の設定比較・実HTTPの両延長409も成功。追加した障害注入では終了code 23のエラー伝播、agent破棄、実コンテナ/ネットワークが0件になることを確認。`.runtime/coderabbit-timer/integration.log`、`integration/{fresh-39,upgrade-38-to-39}.json`、`cleanup-fault.json` |
+
+新規cleanupヘルパーは既存の必須Offlineファイルと手動統合テストの双方から使用する。テストファイルの新規登録やCI workflow変更は不要。ネイティブAlertはモックで検証し、実機表示は未確認。更新リスナー自体の失敗はログに残し、その画面の更新成功までは保証しない。短時間通知のポーリング制約は変更しない。この節はコミット前のローカル検証記録であり、PRの最新CI結果とは区別する。レビューのResolve、マージ、共有DB接続/適用は未実施。
 
 ## 機能別テストカバレッジマトリクス
 

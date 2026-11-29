@@ -177,6 +177,13 @@ Content-Type: application/json
 Custom timer support requires the additive migration
 `20261210000000_custom_free_timer.sql` after its ledger dependencies. Do not replay
 historical migrations or apply to a shared database without deployment approval.
+For an approved rollout, deploy the new API that maps extension-limit errors to
+HTTP 409 / `free-timer-limit` first. Drain and stop every old API instance and
+confirm none can serve requests before applying the migration. Keep the custom
+duration feature unavailable until both the new API and database migration are
+updated and verified together. Do not enable the new frontend options during
+this intermediate state: the old DB rejects custom minutes, and an old API
+against the new DB would misreport an extension-limit rejection as HTTP 500.
 The RPC signatures, owners, execute grants, INVOKER mode and empty search paths
 are preserved. `duration_minutes` remains an SQL `integer`; raw JSON input types
 are validated at the HTTP API boundary. Client roles cannot execute these RPCs.

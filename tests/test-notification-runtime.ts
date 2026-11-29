@@ -27,7 +27,7 @@ for (const platform of ['ios', 'android', 'web']) {
   });
 }
 
-for (const timing of ['simultaneous', 'after-completion', 'timer-limit']) {
+for (const timing of ['simultaneous', 'after-completion', 'timer-limit', 'timer-limit-refresh-error', 'timer-limit-delayed-listener', 'timer-limit-alert-error']) {
   it(`handles iOS launch and listener responses ${timing} without extending twice`, async () => {
     const response = { actionIdentifier: 'extend_30', notification: {
       request: { identifier: 'ios-launch-1', content: { data: { type: 'free_end', notificationId: 'claim-1' } } },
@@ -38,12 +38,18 @@ for (const timing of ['simultaneous', 'after-completion', 'timer-limit']) {
     const originalUntil = until;
     let requests = 0;
     let clears = 0;
+    let refreshes = 0;
+    const alerts: string[] = [];
+    const isLimit = timing.startsWith('timer-limit');
     const client = createExtendClient({ apiUrl: 'https://api.example.test',
-      getAccessToken: async () => 'session-token', onChanged() {},
+      getAccessToken: async () => 'session-token', onChanged() {
+        refreshes += 1;
+        if (timing === 'timer-limit-refresh-error') throw new Error('refresh subscriber failed');
+      },
       fetch: async (_url, init) => {
         assert.deepEqual(JSON.parse(init?.body as string), { claim_id: 'claim-1' });
         requests += 1;
-        if (timing === 'timer-limit') return Response.json({ code: 'free-timer-limit' }, { status: 409 });
+        if (isLimit) return Response.json({ code: 'free-timer-limit' }, { status: 409 });
         // The DB enforces this claim/free_until match, including across JS runtimes.
         if (until !== originalUntil) return new Response(null, { status: 409 });
         until += 30 * 60_000;
@@ -68,7 +74,11 @@ for (const timing of ['simultaneous', 'after-completion', 'timer-limit']) {
         },
       },
       'expo-router': { Stack: { Protected: 'protected' } }, 'expo-status-bar': {}, react,
-      'react-native': { Platform: { OS: 'ios' }, StyleSheet: { create: (value: unknown) => value } },
+      'react-native': { Platform: { OS: 'ios' }, StyleSheet: { create: (value: unknown) => value },
+        Alert: { alert(_title: string, message: string) {
+          alerts.push(message);
+          if (timing === 'timer-limit-alert-error') throw new Error('native alert failed');
+        } } },
       'react-native-reanimated': {}, '@/components/themed-text': {}, '@/components/themed-view': {},
       '@/hooks/use-color-scheme': { useColorScheme: () => 'light' },
       '@/lib/notification-task': { handleFreeEndAction }, '@/lib/supabase': {},
@@ -80,13 +90,26 @@ for (const timing of ['simultaneous', 'after-completion', 'timer-limit']) {
     // Exercise the actual root effect that installs the listener and reads the launch response.
     const cleanup = effects[3]();
     try {
-      if (timing === 'after-completion') await setImmediate();
+      if (timing === 'after-completion' || timing === 'timer-limit-delayed-listener') await setImmediate();
       listener(response);
       await setImmediate();
-      assert.equal(until - originalUntil, timing === 'timer-limit' ? 0 : 30 * 60_000);
-      assert.equal(requests, timing === 'after-completion' ? 2 : 1);
+      assert.equal(until - originalUntil, isLimit ? 0 : 30 * 60_000);
+      if (isLimit) {
+        assert.deepEqual(alerts, ['残り時間が24時間を超えるため延長できません。']);
+        assert.equal(refreshes, 1);
+        assert.equal(requests, 1);
+      } else assert.equal(requests, 1);
       assert.equal(last, null);
       assert.ok(clears >= 1);
+      if (isLimit) {
+        if (typeof cleanup === 'function') cleanup();
+        // A fresh launch effect must see no saved response and must not issue another request.
+        const restarted = effects[3]();
+        await setImmediate();
+        assert.equal(requests, 1);
+        assert.equal(alerts.length, 1);
+        if (typeof restarted === 'function') restarted();
+      }
     } finally { if (typeof cleanup === 'function') cleanup(); }
   });
 }
