@@ -1,4 +1,5 @@
 import type { AuthError, Session, User } from '@supabase/supabase-js';
+import { normalizeDisplayName } from './display-name';
 import { logoutFlow } from './logout';
 import { supabase } from './supabase';
 
@@ -20,13 +21,16 @@ export type GetSessionResult = { session: Session | null; error: AuthError | Err
  * メールアドレスとパスワードでユーザーを新規登録する。
  * @param email メールアドレス
  * @param password パスワード
+ * @param displayName 必須の表示名。省略した旧呼び出しは通信前に拒否する。
  * @returns 成功時は user、失敗時は error
  */
-export async function signUpUser(email: string, password: string): Promise<SignUpResult> {
+export async function signUpUser(email: string, password: string, displayName?: string): Promise<SignUpResult> {
     try {
+        const username = normalizeDisplayName(displayName);
         const { data, error } = await logoutFlow.authenticate(() => requireSupabase().auth.signUp({
             email,
             password,
+            options: { data: { username } },
         }));
 
         if (error) {

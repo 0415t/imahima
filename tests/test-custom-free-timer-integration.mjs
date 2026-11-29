@@ -10,14 +10,14 @@ import { cleanupCustomTimer } from './helpers/custom-timer-cleanup.mjs';
 import { loadMigrationLedger } from '../scripts/db/ledger.mjs';
 import { transactionBody } from '../verification/issue35/sql-transactions.mjs';
 
-const migrations = loadMigrationLedger();
-const latest = migrations.at(-1);
-assert.equal(migrations.length, 39);
-assert.equal(latest.file, '20261210000000_custom_free_timer.sql');
+// This historical upgrade profile deliberately targets migration 39.
+const historicalMigrations = loadMigrationLedger().filter(entry => entry.version <= '20261210000000');
+assert.equal(historicalMigrations.length, 39);
+assert.equal(historicalMigrations.at(-1).file, '20261210000000_custom_free_timer.sql');
 const fingerprint = text => createHash('sha256').update(text).digest('hex');
 const logNames = ['regression-basic.log', 'regression-integration-v2.log', 'regression-integration.log', 'regression-ledger.log'];
 const logHashes = () => Object.fromEntries(logNames.map(name => [name, existsSync(name) ? fingerprint(readFileSync(name)) : null]));
-const securitySql = `select jsonb_agg(jsonb_build_object(
+const originalSecuritySql = `select jsonb_agg(jsonb_build_object(
   'oid',p.oid,'signature',p.oid::regprocedure::text,'owner',p.proowner::regrole::text,
   'acl',p.proacl,'definer',p.prosecdef,'config',p.proconfig,
   'result',pg_get_function_result(p.oid),'arguments',pg_get_function_arguments(p.oid),
@@ -35,7 +35,14 @@ const dataSql = `select jsonb_build_object(
   'rooms',(select jsonb_agg(to_jsonb(r) order by id) from public.rooms r),
   'members',(select jsonb_agg(to_jsonb(m) order by room_id,user_id) from public.room_members m));`;
 
-for (const scenario of ['fresh-39', 'upgrade-38-to-39']) {
+for (const scenario of ['fresh-39', 'upgrade-38-to-39', 'fresh-current']) {
+  const migrations = scenario === 'fresh-current' ? loadMigrationLedger() : historicalMigrations;
+  const latest = migrations.at(-1);
+  // Migration 40 intentionally changes only the Auth trigger body; its identity/security
+  // and every timer/notification function remain part of the original comparison.
+  const securitySql = scenario === 'fresh-current'
+    ? originalSecuritySql.replace("case when p.oid in (", "case when p.oid='public.handle_new_user()'::regprocedure or p.oid in (")
+    : originalSecuritySql;
   test(`custom timer: ${scenario}, real Auth/HTTP/DB`, { timeout: 420000 }, async t => {
     const report = { scenario, baseHead: execFileSync('git', ['rev-parse', 'HEAD'], { env: cleanEnv, encoding: 'utf8' }).trim(),
       status: 'running', versions: [], cases: [], cleanup: 'pending', logHashesBefore: logHashes() };
@@ -45,7 +52,7 @@ for (const scenario of ['fresh-39', 'upgrade-38-to-39']) {
     let beforeSecurity;
     const stack = createStack(t.signal, {
       matchGatewayIssuer: true,
-      migrationThrough: scenario === 'upgrade-38-to-39' ? migrations.at(-2).version : undefined,
+      migrationThrough: scenario === 'upgrade-38-to-39' ? migrations.at(-2).version : latest.version,
       onMigration(version) {
         report.versions.push(version);
         if (version === migrations.at(-2).version) beforeSecurity = stack.query(securitySql);
@@ -131,7 +138,7 @@ for (const scenario of ['fresh-39', 'upgrade-38-to-39']) {
           stack.query("notify pgrst, 'reload schema';");
         });
       }
-      await run('all 39 ledger migrations committed; RPC security and unrelated bodies unchanged', async () => {
+      await run(`all ${migrations.length} ledger migrations committed; RPC security and unrelated bodies unchanged`, async () => {
         assert.deepEqual(report.versions, migrations.map(m => m.version));
         const after = stack.query(securitySql);
         assert.equal(after, beforeSecurity);

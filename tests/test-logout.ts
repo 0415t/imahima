@@ -6,6 +6,7 @@ import { createExtendClient } from '../lib/free-end-action';
 import { createLogoutFlow, type LogoutSession } from '../lib/logout-flow';
 import { createManagedLogout, type ManagedDeviceApi } from '../lib/managed-logout';
 import { jwtSessionId } from '../lib/session-identity';
+import { normalizeDisplayName } from '../lib/display-name';
 import { loadSource } from './helpers/load-source';
 
 function sessionToken(sessionId: string) {
@@ -333,6 +334,7 @@ test('getCurrentSession distinguishes missing setup from an existing logout bloc
         const { getCurrentSession } = loadSource<{
             getCurrentSession(): Promise<{ session: unknown; error: Error | null }>;
         }>('lib/auth.ts', {
+            './display-name': { normalizeDisplayName },
             './logout': { logoutFlow: { revision: () => 0, sessionAvailability: async () => 'logout-pending' } },
             './supabase': { supabase: configured ? { auth: {
                 getSession: async () => assert.fail('Logout block must prevent session lookup'),
@@ -517,6 +519,7 @@ test('sign-in reports Auth success and retries device setup for the same restore
     const { signInUser } = loadSource<{
         signInUser(email: string, password: string): Promise<{ session: LogoutSession | null; error: Error | null }>;
     }>('lib/auth.ts', {
+        './display-name': { normalizeDisplayName },
         './logout': { logoutFlow: flow },
         './supabase': { supabase: { auth: { async signInWithPassword() {
             authCalls++;
@@ -657,6 +660,7 @@ test('a corrupt cutoff is superseded only by a successful completion write', asy
 
 test('session read failure is returned as an error, never as a normal signed-out result', async () => {
     const { getCurrentSession } = loadSource<typeof import('../lib/auth')>('lib/auth.ts', {
+        './display-name': { normalizeDisplayName },
         './logout': { logoutFlow: { revision: () => 0, sessionAvailability: async () => 'read-failed' } },
         './supabase': { supabase: { auth: { getSession: async () => assert.fail('blocked read') } } },
     });

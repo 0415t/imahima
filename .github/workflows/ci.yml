@@ -84,3 +84,35 @@ jobs:
           name: backend-db
           path: ${{ env.DB_TEST_REPORT }}
           if-no-files-found: error
+
+  backend-signup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - name: Pull isolated Supabase images
+        run: |
+          docker pull public.ecr.aws/supabase/postgres:17.11.0.011
+          docker pull public.ecr.aws/supabase/gotrue:v2.197.0
+          docker pull public.ecr.aws/supabase/postgrest:v16.5
+          docker pull public.ecr.aws/supabase/mailpit:v1.30.2
+      - name: Real signup, rebuild and populated upgrade
+        shell: bash
+        run: npm run test:signup | tee signup-results.tap
+      - name: Timer HTTP regression on historical and current full schema
+        shell: bash
+        run: node --test --test-reporter=tap tests/test-custom-free-timer-integration.mjs | tee signup-timer-results.tap
+      - name: Save signup test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-signup
+          path: |
+            signup-results.tap
+            signup-timer-results.tap
+          if-no-files-found: error

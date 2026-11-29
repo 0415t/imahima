@@ -75,7 +75,7 @@ test('isolated GoTrue, Express and PostgreSQL verify device ownership without ex
     async function signup() {
       const email = `device-${randomUUID()}@example.com`;
       const userPassword = randomBytes(24).toString('hex');
-      const { data, error } = await auth.auth.signUp({ email, password: userPassword });
+      const { data, error } = await auth.auth.signUp({ email, password: userPassword, options: { data: { username: 'device integration' } } });
       assert.equal(Boolean(error), false);
       assert.ok(data.session);
       return { email, userPassword, access: data.session.access_token, refresh: data.session.refresh_token };

@@ -1,10 +1,41 @@
 # バックエンドテスト管理表
 
+## Issue #54 表示名登録の追加検証（最新）
+
+### ローカル検証（コミット前の作業ツリー）
+
+`feat/signup-display-name` の追加レビュー後のローカル未コミット作業ツリーでは、Offlineは23ファイル・429件成功。
+既存のStatic/Offline/DBジョブを変更せず、`backend-signup` に全40本の再構築・39→40更新・実Auth/PostgREST・
+隔離SMTPによるメール確認必須構成を追加。`npm run test:signup` は101件成功。
+共通の未加工48入力×2構成とUnicode境界128入力×2構成でJS/DBを比較し、本人/他人/匿名/service_roleの権限を確認した。
+タイマーの実Auth/HTTP/DB試験は歴史的39本・38→39と最新40本の全38件成功。
+既存DB SQL 7本・setup 17項目・並行5ケース、型チェック・Lint・台帳40本も成功。
+最終実行のfail/cancelled/skipped/todoは全て0。元のOffline22ファイルと元のタイマー63箇所のassertを保持。
+CIの`tee`による失敗隠蔽を修正前後で再現・検証し、`shell: bash`を明示して失敗を伝播させた。
+メール試験の初回は隔離環境の確認URL設定相違で失敗したが、修正後の対象限定・全件実行とも成功。
+上記はローカル作業ツリーの結果であり、以下のGitHub Actionsの結果とは区別する。
+以下の412/64件やタイマー等の過去記録は、各対象SHA/実装段階の結果として保持する。
+
+### GitHub Actions（コミット済みリビジョン）
+
+対象コミット：`7b8aec83bced5c918b9ccfe2dcb878a8095bdb43`。
+[CI Pipeline #95](https://github.com/0415t/imahima/actions/runs/46235838448) は成功。
+
+| ジョブ | CI結果 |
+| --- | --- |
+| `backend-static` | 成功 |
+| `backend-offline` | 成功 |
+| `backend-db` | 成功 |
+| `backend-signup` | 成功 |
+
+このCI結果は上記SHAに対する記録であり、追加修正後のHEADへ成功を転記しない。
+仕様・適用順序・検証範囲・証跡・変更ファイルは [表示名登録](../signup-display-name.md) を参照。
+
 ## 判定と実行環境
 
 Lv.1 は単体、Lv.2 はDB結合、Lv.3 は機能結合、Lv.4 はバックエンド全体結合、Lv.5 はフロント・バックエンド結合、Lv.6 はE2E・実機テスト。
 
-## 現行構成と検証状態
+## PR #57時点の構成と検証状態（過去記録）
 
 `origin/main` の `9b65934a92486cde0c0a3b736f23afaa358a7da0` に暇タイマー仕様変更を加えた作業ツリーを対象とする。必須CIは `backend-static`、`backend-offline`、`backend-db` の3ジョブを維持する。Offlineの必須登録は22ファイル、DBはSQL 7本・setup 17項目とタイマー並行テスト5ケース。台帳のOffline検査やこの部分適用DBテストは全migrationのDB適用を検証しない。
 
