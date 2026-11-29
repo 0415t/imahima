@@ -161,7 +161,7 @@ Content-Type: application/json
 ```
 
 - 新規ONまたは期限切れ後の再ONで時間を指定すると、`free_until` が現在時刻+指定時間に設定される
-- `duration_minutes` の許可値は 30, 60, 120, 180。省略または `null` はタイマーなしの無期限ON（`free_until: null`）になる
+- `duration_minutes` は整数1〜1440分（1分刻み）。省略または `null` はタイマーなしの無期限ON（`free_until: null`）になる。範囲外・小数・文字列・真偽値・配列・オブジェクトは400で拒否する（OFFや再ONでも入力検証を行う）
 - 既に有効なON状態で再度ONを指定した場合、指定時間にかかわらず既存の `free_until` を維持する。無期限ONもそのまま維持する
 - `is_free: false` を設定すると、`free_until` が `null` になる
 - 有効判定は `is_free = true AND (free_until IS NULL OR free_until > now())`。期限切れの場合は `is_free: false` が返る
@@ -174,9 +174,71 @@ Content-Type: application/json
 
 無期限ONの成功時は `{ "is_free": true, "free_until": null }` が返る。
 
+Custom timer support requires the additive migration
+`20261210000000_custom_free_timer.sql` after its ledger dependencies. Do not replay
+historical migrations or apply to a shared database without deployment approval.
+For an approved rollout, deploy the new API that maps extension-limit errors to
+HTTP 409 / `free-timer-limit` first. Drain and stop every old API instance and
+confirm none can serve requests before applying the migration. Keep the custom
+duration feature unavailable until both the new API and database migration are
+updated and verified together. Do not enable the new frontend options during
+this intermediate state: the old DB rejects custom minutes, and an old API
+against the new DB would misreport an extension-limit rejection as HTTP 500.
+The RPC signatures, owners, execute grants, INVOKER mode and empty search paths
+are preserved. `duration_minutes` remains an SQL `integer`; raw JSON input types
+are validated at the HTTP API boundary. Client roles cannot execute these RPCs.
+
+Both `POST /profiles/me/is-free/extend` and
+`POST /profiles/me/is-free/extend-from-notification` add 30 minutes to the existing
+deadline. After acquiring the profile row lock, each RPC captures one
+`clock_timestamp()` and rejects a new deadline later than that time + 24 hours.
+Exactly 24 hours is permitted. The limit concerns remaining time, not accumulated
+time since ON. A rejection leaves the profile, notification claims and outbox
+unchanged. Existing OFF/unlimited/expired guards and notification ownership,
+sent-status, processing-retry and replay checks remain in effect.
+
+Limit rejection (both endpoints):
+
+```json
+{ "error": "Cannot extend: remaining time would exceed 24 hours", "code": "free-timer-limit" }
+```
+
+HTTP status is **409**. This is terminal for the current action; do not retry it as
+`notification-processing`. The existing extension client returns
+`{ ok: false, reason: 'timer-limit' }`. The background task reports the limit in
+Japanese and treats it as NoData. Other conflict and authentication handling is
+unchanged.
+
+Invalid duration returns **400** with
+`{ "error": "duration_minutes must be an integer between 1 and 1440, or null" }`.
+The intended frontend presets are 60, 120, unlimited (`null`), and custom minutes;
+30 and 180 remain valid custom values. This change does not add screen controls.
+
+End reminders now say `暇な時間がもうすぐ終了します。`, including for 1–5 minute
+timers. The existing five-minute eligibility window, polling interval, leases,
+retries, deduplication and controlled-test delivery policy are unchanged. Short
+timers can expire between polls; delivery before expiration is not guaranteed.
+
+短時間タイマーの終了通知は配信を保証しません。通知対象の確認は標準で60秒ごとのため、
+特に1分タイマーでは、開始後の次の確認時にすでに期限切れとなり、通知が届かない場合があります。
+ワーカーの停止・遅延でも同様です。自動OFFと期限を考慮した状態判定は通知の配信とは独立します。
+今回、ポーリング間隔・通知対象判定・通知方式は変更していません。
+
 ## Explicit integration tests
 
 `npm test` runs the offline tests. The integration commands below run on demand.
+
+- `node --test tests/test-custom-free-timer-integration.mjs` creates two disposable
+  local Supabase stacks (PG17/GoTrue/PostgREST). It applies all 39 migrations in
+  the audited ledger order, and separately upgrades a populated 38-migration
+  schema with only migration 39. The production Express entrypoint uses real
+  Auth, PostgREST for setter/normal extension and the real live-session DB
+  gateway for notification extension. All notification workers are disabled;
+  outbound connections are restricted to the owned loopback gateway/DB relay.
+  No `.env` or shared DB settings are loaded. Requires the local Docker images
+  specified in `tests/helpers/issue36-stack.mjs`. Reports are saved under
+  `.runtime/custom-free-timer/integration/`. This manual profile is registered
+  separately from Offline CI; it does not send real Push notifications.
 
 - `npm run test:integration:extend`: loads `.env.test` and requires the API on `localhost:3000`, Supabase
   app credentials (`EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`),

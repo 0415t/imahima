@@ -127,6 +127,16 @@ describe('POST /profiles/me/is-free/extend-from-notification', () => {
     assert.deepEqual(extendCalls, [{ userId: authenticatedUserId, claimId }]);
   });
 
+  for (const error of [new Error('Cannot extend: remaining time would exceed 24 hours'),
+    { message: 'Cannot extend: remaining time would exceed 24 hours', code: 'P0001' }]) {
+    it('returns the timer-limit code without confusing it with a processing retry', async () => {
+      dependencies.extendIsFreeFromNotification = async () => ({ isFree: null, freeUntil: null, error });
+      const response = await post({ claim_id: claimId });
+      assert.equal(response.status, 409);
+      assert.deepEqual(await response.json(), { error: 'Cannot extend: remaining time would exceed 24 hours', code: 'free-timer-limit' });
+    });
+  }
+
   it('ignores a forged profile ID and derives the user from the bearer token', async () => {
     const response = await post({ claim_id: claimId, profile_id: 'another-user', user_id: 'another-user' });
     assert.equal(response.status, 200);

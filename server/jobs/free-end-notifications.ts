@@ -51,7 +51,7 @@ export type FreeEndNotificationPollerOptions = {
 const DEFAULT_INTERVAL_MS = 60_000;
 const DEFAULT_MESSAGE = {
   title: 'imahima',
-  body: '暇状態の終了まであと5分です。延長できます。',
+  body: '暇な時間がもうすぐ終了します。',
 };
 
 const formatError = (error: unknown): string => {

@@ -3,7 +3,7 @@ export const EXTEND_30_ACTION = 'extend_30';
 
 export type ExtendFreeResult =
   | { ok: true; freeUntil: string }
-  | { ok: false; reason: 'not-configured' | 'not-authenticated' | 'conflict' | 'server-error' };
+  | { ok: false; reason: 'not-configured' | 'not-authenticated' | 'conflict' | 'timer-limit' | 'server-error' };
 
 export function extractNotificationId(response: unknown): string | null {
   if (!response || typeof response !== 'object' || !('actionIdentifier' in response) ||
@@ -79,6 +79,12 @@ export function createExtendClient(options: {
             // Each request finishes its DB transaction before waiting; no row locks are held.
             await (options.sleep ?? (milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds))))(retryDelays[attempt]);
             continue;
+          }
+          if (errorBody && typeof errorBody === 'object' && 'code' in errorBody && errorBody.code === 'free-timer-limit') {
+            // A refresh subscriber must not change a terminal API result into a retryable failure.
+            try { options.onChanged(); }
+            catch (error: unknown) { console.error('[availability] 状態更新の通知に失敗しました:', error); }
+            return { ok: false, reason: 'timer-limit' };
           }
           // 別ハンドラで処理済みの場合もDBから再取得する。
           options.onChanged();

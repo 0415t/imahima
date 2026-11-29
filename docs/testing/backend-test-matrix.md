@@ -6,9 +6,63 @@ Lv.1 は単体、Lv.2 はDB結合、Lv.3 は機能結合、Lv.4 はバックエ�
 
 ## 現行構成と検証状態
 
-PR #56のmainへのマージ `a208a5a9deb8367f9f0d48c09c3b12bb6717f020` を `feat/logout` に取り込んだ構成を対象とする。必須CIは `backend-static`、`backend-offline`、`backend-db` の3ジョブを維持する。Offlineの必須登録は22ファイル、DBはSQL 6本・setup 8項目。台帳のOffline検査やこの部分適用DBテストは全migrationのDB適用を検証しない。
+`origin/main` の `9b65934a92486cde0c0a3b736f23afaa358a7da0` に暇タイマー仕様変更を加えた作業ツリーを対象とする。必須CIは `backend-static`、`backend-offline`、`backend-db` の3ジョブを維持する。Offlineの必須登録は22ファイル、DBはSQL 7本・setup 17項目とタイマー並行テスト5ケース。台帳のOffline検査やこの部分適用DBテストは全migrationのDB適用を検証しない。
 
-下の機能別マトリクスと「実行証跡と更新」の成功結果は、明記した過去SHAの記録として保持する。現行SHAに対するGitHub Actionsの結果は本更新では未検証で、過去の277件成功を現行22ファイルの結果として転記しない。今回のローカル検証は末尾の別記録で管理し、CI成功と区別する。専用環境が必要な延期DB・Integration・Deviceも現行SHAでは未検証。
+下の機能別マトリクスと「実行証跡と更新」の成功結果は、明記した過去SHAの記録として保持する。現行SHAに対するGitHub Actionsの結果は本更新では未検証で、過去の277件成功を現行22ファイルの結果として転記しない。今回のローカル検証は任意時間タイマーの追加検証節で管理し、CI成功と区別する。同節以外の専用環境が必要な延期DB・Integration・Deviceは現行SHAでは未検証。
+
+## 任意時間タイマーの追加検証
+
+この節は `feat/custom-free-timer` の初回実装範囲。下の過去SHAのマトリクスとは分けて管理する。初回ローカル検証時の結果を以下に保持する。既存workflowの `npm test` / `npm run test:db` に以下を必須登録している。PR #57のCodeRabbit指摘への追加修正と最新結果は次節で管理する。
+
+| ID | 内容・境界 | 実行入口 |
+| --- | --- | --- |
+| CUSTOM-TIMER-API | 整数1/1440分、任意45分、null/省略、範囲外・小数・文字列・真偽値等の拒否。両延長APIの409 `free-timer-limit` | Offlineの `test-profile-toggle.ts`、`test-extend-from-notification.ts` |
+| CUSTOM-TIMER-NOTIFY | 1〜5分の通知文言、上限拒否時の専用結果・再試行なし・バックグラウンド通知 | Offlineの `test-free-end-{action,notifications}.ts`、`test-notification-runtime.ts` |
+| CUSTOM-TIMER-DB | 実RPCの1/1440分・再ON・無制限・OFF・自動OFF・短時間claim・二重確保防止・claim状態。両経路の24時間ちょうど/1us超過、拒否時のプロフィール/claim/イベント/outbox不変、既存RPCのOID・所有者・ACL・security/search_path維持 | 必須SQL `custom_free_timer.test.sql`、DO 7ブロック、rollback必須 |
+| CUSTOM-TIMER-RACE | 通常/通常、通常/通知、通知/通知の競合で1件だけ成功し上限を突破しない。通常・通知のロック待機中の期限切れを拒否 | DBランナーから `tests/helpers/custom-timer-concurrency.mjs` を実行、5ケース必須 |
+| CUSTOM-TIMER-FULL | 台帳順で39本を空のアプリDBへ適用。別環境では38本＋実Authユーザー・グループ・ON期間・送信済みclaim・outboxを用意し、新規39本目だけ適用。既存データ不変、public/push_privateの57関数のOID・所有者・ACL・security/config・シグネチャおよび変更対象外の本体を比較 | 手動 `node --test tests/test-custom-free-timer-integration.mjs`、専用PG17/GoTrue/PostgREST |
+| CUSTOM-TIMER-HTTP | 製品Express entrypoint→実Auth→実DB。1/1440/45分・null/省略・再ON・不正入力400（ON/OFF）、両延長の409と `free-timer-limit`・拒否時データ不変、30分延長成功・通知二重延長拒否・自動OFF・期限切れ再ON・RPC権限拒否 | 同上。設定と通常延長はPostgREST、通知延長は実セッション検証と専用PGラッパー。HTTP/RPCモックなし |
+
+DBの境界値テストは、rollback専用トランザクション内でインストール済みRPCの `clock_timestamp()` 式だけを固定時刻へ置き換え、厳密な等号と1us超過を検証する。DDLはrollbackされる。並行テストは元のRPCと実時計を使い、`pg_stat_activity` で実際のロック待ちを確認してから解放する。共有DB・実Pushは使用しない。
+
+ローカル証跡は `.runtime/custom-free-timer/offline/report.json` と `.runtime/custom-free-timer/db/report.json`。サンドボックス内ではtsxのユーザー情報取得とGit所有者判定で起動できなかったため、通常ユーザー権限で再実行した。Docker停止時の初回失敗後、ローカルDockerを起動して検証した。全migrationの通し適用と実HTTP→実RPCは上記の専用手動プロファイルで実行する。実機通知は未検証。
+
+| ローカル検証（上記main HEAD＋未コミット変更、Windows x64、Node 24.15.0） | 結果 |
+| --- | --- |
+| `npm run typecheck` / `npm run lint` | 成功 |
+| `npm test` | 22ファイル・369件成功、fail/cancelled/skipped/todoすべて0 |
+| `npm run test:db` | setup 17項目・SQL 7本成功。新規SQLはDO 7ブロック・rollback・完了マーカー確認。並行5ケース成功、コンテナcleanup成功 |
+| `node scripts/db/ledger.mjs` / `git diff --check` | 台帳39本のハッシュ・依存検証と差分検査に成功 |
+| `node --test --test-reporter=tap tests/test-custom-free-timer-integration.mjs` | 最終再実行で25件成功（親2件＋fresh 11ケース＋upgrade 12ケース）、fail/cancelled/skipped/todoすべて0。両環境とも39本適用・57関数の設定比較・外向き通信ガード・コンテナ/ネットワークcleanup成功。upgradeでは既存データの完全一致も確認 |
+| GitHub Actions / 実機 | 未実行。上記はローカル結果でありCI成功の記録にはしない |
+
+専用手動プロファイルの証跡は `.runtime/custom-free-timer/integration/fresh-39.json` と `upgrade-38-to-39.json`。各migrationのCOMMIT後に適用済みversionを記録し、39本の台帳と一致を検査する。台帳は既存監査で固定された依存順であり、ファイル名の単純ソート順ではない。実環境への接続やそのスキーマ差分の検査は行わず、既存環境の更新検証は隔離環境で再現した38本適用済みスキーマを対象とする。
+
+追加テストの準備段階では、新規グループ参加の成功値を200と誤認していた期待値を既存の201へ修正した。また、既存隔離基盤の固定JWT issuerが製品entrypointの `SUPABASE_URL` 由来のissuerと異なり通知延長が401になったため、このテストに限ってGoTrueのissuerを実際のループバックゲートウェイURLへ合わせるオプションを追加した。認証チェックや製品コードは変更していない。途中の実行ではタイムアウトによる中断もあり、その失敗証跡を残したうえで最終再実行し、両環境とも成功した。各JSONの最終 `status` と `cleanup` を成功判定に使う。最終TAPログは `.runtime/custom-free-timer-integration-final.log`。既存未追跡ログ4本のSHA-256は実行前後で一致した。
+
+全39本の適用・API検証でも通知ワーカーとCronの自動実行は止め、実Pushは送らない。自動OFF関数自体を呼んだ状態遷移を検証する。短時間通知の取りこぼし制約は [API仕様書](../../server/README.md) に明記し、通知方式は変更しない。
+
+## PR #57 CodeRabbit Minor 4件の追加検証
+
+対象は `5c1a3b99de3a4384c0b581280c6f9a4bee4c9c48` に追加した未コミット変更。元のコミットでは [Actions run 46228649956](https://github.com/0415t/imahima/actions/runs/46228649956) のStatic・Offline・DBが成功したが、今回の修正にその成功を転記しない。以下はWindows x64、Node 24.15.0のローカル検証。
+
+| 指摘 / ID | 修正前の再現 | 修正・検証範囲 |
+| --- | --- | --- |
+| 1 / CUSTOM-TIMER-FOREGROUND | 実layoutソースを読み込む回帰テストで、timer-limitでも表示が0回。完了後のリスナー再到着では再リクエストが発生する既存挙動も確認 | 既存の延長結果だけでAlert表示。同じ通知応答を終端結果後に再処理しない。起動時取得とリスナーの同時/遅延到着でもリクエスト1回。表示API失敗時も保存済み応答を消去し、起動effect再登録時は再送しない |
+| 2 / CUSTOM-TIMER-REFRESH | onChangedが同期例外を出すと、両延長クライアントのtimer-limitがserver-errorに変わる | 上限結果を先に分類し、その分岐の更新通知例外だけを隔離。onChangedの呼び出しを維持し、再試行なし。layoutとの結合でも表示・応答消去・再起動時の再送なしを確認 |
+| 3 / CUSTOM-TIMER-ROLLOUT | 旧mainの実APIソースに新RPCの上限エラーを返す依存を注入し、両HTTP経路で500を再現。台帳の順序要件テストも修正前に失敗 | 新APIデプロイ→旧API全台のdrain/停止確認→新migration→両者更新の検証後に機能公開、を39本目のpreconditionsとAPI仕様書へ明記。ファイル名・SQL本文・依存関係・SQLハッシュは変更しない |
+| 4 / CUSTOM-TIMER-CLEANUP | 修正前の実finallyブロックを抽出し、終了code 23を注入するとagent.destroy/stack.stopがともに未呼出となることをスタブで再現（実リソースを残す再現はしない） | 各後片付けを独立して試行し、元の終了異常を伝播。複数失敗は元のエラーを先頭に保持したAggregateError。終了拒否・agent/stack失敗のOffline障害注入と、実HTTP子プロセスのcode 23＋実隔離スタックでの削除検証を追加 |
+
+| 検証 | 結果・証跡 |
+| --- | --- |
+| 修正前 | 通知系26件中5件が狙いどおり失敗。台帳順序要件も失敗。`.runtime/coderabbit-timer/before-notifications.log`、`before-ledger.log`、`before-rollout-cleanup.json` |
+| 対象回帰 | `test-free-end-action.ts`、`test-notification-runtime.ts`、`test-migration-ledger.mjs`、`test-issue36-process.mjs` の43件成功、失敗/取消/skip/TODOなし。`.runtime/coderabbit-timer/after-targeted.log` |
+| Offline全体 | 22ファイル・378件成功、失敗/取消/skip/TODOなし。`.runtime/coderabbit-timer/offline/report.json` |
+| DB | setup 17項目・SQL 7本・並行5ケース成功、cleanup成功。`.runtime/coderabbit-timer/db/report.json` |
+| Static / 台帳 | `npm run typecheck`、`npm run lint`、`node scripts/db/ledger.mjs`、`git diff --check` 成功。ローカルの `node_modules/expo/tsconfig.base.json` を解決でき、CodeRabbit環境の設定ファイル不足は再現しない |
+| 実HTTP→DB / 実障害注入 | 26件成功、失敗/取消/skip/TODOなし。全39本適用・38→39更新・57関数の設定比較・実HTTPの両延長409も成功。追加した障害注入では終了code 23のエラー伝播、agent破棄、実コンテナ/ネットワークが0件になることを確認。`.runtime/coderabbit-timer/integration.log`、`integration/{fresh-39,upgrade-38-to-39}.json`、`cleanup-fault.json` |
+
+新規cleanupヘルパーは既存の必須Offlineファイルと手動統合テストの双方から使用する。テストファイルの新規登録やCI workflow変更は不要。ネイティブAlertはモックで検証し、実機表示は未確認。更新リスナー自体の失敗はログに残し、その画面の更新成功までは保証しない。短時間通知のポーリング制約は変更しない。この節はコミット前のローカル検証記録であり、PRの最新CI結果とは区別する。レビューのResolve、マージ、共有DB接続/適用は未実施。
 
 ## 機能別テストカバレッジマトリクス
 
@@ -46,13 +100,13 @@ PR #56のmainへのマージ `a208a5a9deb8367f9f0d48c09c3b12bb6717f020` を `fea
 
 全機能のLv.5は `UI-E2E` の未実装範囲。Lv.6の自動実機E2Eも未整備。表の「CI済」は対応する既存ケースの成功を示し、未知の異常系や機能の全仕様を網羅したことは意味しない。
 
-現行CIの受入範囲は、`backend-db` による **Lv.2の実PostgreSQL結合**と、`backend-offline` による **Lv.1およびモックを利用したLv.3の機能結合**。Offlineでは実HTTPをループバックで使う場合も、DBや上流サービスは注入・模擬する。実HTTP/APIから実PostgreSQLまでを通るLv.3は手動検証の資産があり、CIへの追加は別Issueで扱う。Lv.4〜6、台帳全38マイグレーションの通し検証、延期中のSQL 6本は現行CIの対象外。
+現行CIの受入範囲は、`backend-db` による **Lv.2の実PostgreSQL結合**と、`backend-offline` による **Lv.1およびモックを利用したLv.3の機能結合**。Offlineでは実HTTPをループバックで使う場合も、DBや上流サービスは注入・模擬する。実HTTP/APIから実PostgreSQLまでを通るLv.3は手動検証の資産があり、CIへの追加は別Issueで扱う。Lv.4〜6、台帳全39マイグレーションの通し検証、延期中のSQL 6本は現行CIの対象外。
 
 | プロファイル | 入口・前提 | CI |
 | --- | --- | --- |
 | Static | Node 24.15.0／npm 11.12.1。ルートで `npm ci`、`npm run typecheck`、`npm run lint`。lint用に `npm ci --prefix verification/group-chat-local` と `npm ci --prefix verification/issue35` も実行 | `backend-static` |
 | Offline | `npm test`。ルートの依存のみ。ループバック、注入したAuth・DB応答、模擬Expoを利用 | `backend-offline` |
-| DB | `npm run test:db`。ローカルLinux Dockerと固定版PostgreSQL 16で代表SQL 6本を実行。残りのSQL／Nodeスクリプトは各行の専用環境で起動 | `backend-db`。並行系は任意候補 |
+| DB | `npm run test:db`。ローカルLinux Dockerと固定版PostgreSQL 16で代表SQL 7本とタイマー並行5ケースを実行。残りのSQL／Nodeスクリプトは各行の専用環境で起動 | `backend-db`。今回のタイマー並行系も必須 |
 | Integration | 専用Supabaseまたは承認済みの検証先。実Auth／PostgREST／Realtime、必要に応じて模擬Expo。既存環境を再利用する入口ではデータ・証跡の前提を確認 | 手動。自己完結したセットを任意CI候補とする |
 | Device | 専用アカウントと端末。受信・表示・タップ後の挙動を実機で判定 | 手動 |
 
@@ -90,11 +144,11 @@ lintは追跡済みのJS／TS系ソースと、Gitが無視しない新規ソー
 | HARNESS-02 | Expressの正常終了・強制終了とclose待機後のcleanup | 1 | `test-issue36-process.mjs` | 子プロセスのテストダブル。実Dockerの後始末は別の統合検証 |
 | LEDGER-01 | 台帳の固定prefix・依存順・適用前提・SQLハッシュ、追加migrationと改行差の検査 | 1 | `test-migration-ledger.mjs` | ファイルと一時fixtureのみ。DB接続・SQL適用なし。過去19ファイルのCI証跡には含まない |
 
-手動Offlineの `node --import tsx --test tests/test-chat-review.mjs` は、一時クローンへのGit操作と一時ファイル作成を伴うため今回の必須セットから外す。Issue #35 のOfflineは `npm --prefix verification/issue35 run test:offline`。22本時点の履歴を前提とする検査は、現行38本の合格証跡として使用しない。
+手動Offlineの `node --import tsx --test tests/test-chat-review.mjs` は、一時クローンへのGit操作と一時ファイル作成を伴うため今回の必須セットから外す。Issue #35 のOfflineは `npm --prefix verification/issue35 run test:offline`。22本時点の履歴を前提とする検査は、現行39本の合格証跡として使用しない。
 
 ## DB・Integration・Device
 
-`backend-db` は毎回作成したコンテナに対し、グループfixture、グループmigration、チャットfixture、チャットmigration、端末トークンmigration、旧端末行fixture、端末復旧DDL、端末登録RPC migrationの8項目をこの順に適用する。その後、グループ・チャット・端末ログアウト・端末復旧の必須SQL 6本を直列に実行する。コンテナはネットワークなし・公開ポートなし・データtmpfsで、SQLはコンテナ内のUnixソケットへ送る。全migration、実Auth・Realtime、通知ワーカーはそれぞれの専用環境で扱う。
+`backend-db` は毎回作成したコンテナに対し、従来のグループ・チャット・端末復旧の8項目に加え、タイマー設定・延長・自動OFF・通知claim・通知延長・暇ON outbox・ロック時刻修正の7 migration、権限比較fixture、新規任意時間migrationを適用する（計17項目）。必須SQL 7本を直列実行した後、タイマー並行5ケースを実行する。コンテナはネットワークなし・公開ポートなし・データtmpfsで、SQLはコンテナ内のUnixソケットへ送る。全migration、実Auth・Realtime、通知ワーカーはそれぞれの専用環境で扱う。
 
 新規 `supabase/tests/**/*.test.sql` は [DBランナー](../../scripts/test-db.mjs) の必須一覧または理由付きの延期一覧に登録する。必須テストが追加・変更された場合は、検証ブロック数と完了条件も確認する。ローカル実行では `.runtime/backend-db/` に実行ごとのJSONを保存し、`DB_TEST_REPORT` で保存先を指定できる。Docker接続先は既定のローカルソケット・Windows名前付きパイプに限定し、Docker環境変数による接続先の上書きやローカルDBの接続情報は使用しない。
 
@@ -106,7 +160,7 @@ lintは追跡済みのJS／TS系ソースと、Gitが無視しない新規ソー
 | DB-GROUP | 作成・参加・退出、所属・暇表示 | 2／DB | 実装済み。 `group_mvp.test.sql`、`group_availability.test.sql` |
 | DB-CHAT | 送信・重複・削除・quota・RLS | 2／DB | 実装済み。 `group_chat_mvp.test.sql` |
 | DB-LOGOUT | 端末トークンの削除・RLS、他端末と他アカウントの分離、削除の再試行、暇状態の維持 | 2／DB | `logout_device_tokens.test.sql`。実テーブルとRPC、隔離Auth fixture |
-| DB-DEVICE | 端末復旧DDLの制約・権限、登録・無効化RPC | 2／DB | `device_registration_recovery.test.sql`、`device_registration_rpc.test.sql`。必須SQL 6本のうち2本。限定fixtureと部分migrationであり、実GoTrueや後続migrationの検証ではない |
+| DB-DEVICE | 端末復旧DDLの制約・権限、登録・無効化RPC | 2／DB | `device_registration_recovery.test.sql`、`device_registration_rpc.test.sql`。必須SQL 7本のうち2本。限定fixtureと部分migrationであり、実GoTrueや後続migrationの検証ではない |
 | DB-TIMER | 通知延長、claim期限・再試行 | 2／DB | 実装済み。 `extend_from_notification.test.sql`、`free_end_notification_claims.test.sql`、`group_timer_notifications.test.sql`、`notification_processing_retry.test.sql` |
 | DB-OUTBOX | 暇ON／チャット宛先と更新の原子性、lease・backoff | 2/3／DB | 実装済み。 `member_free_notifications.test.sql` と `node --import tsx tests/test-chat-message-db.mjs`。後者は専用PG17、`ISSUE36_PG_BIN`、模擬Push |
 | DB-RACE | 並行送信・退出・quota・通知claim・タイマー | 2/3／DB | 実装済み。 `tests/test-chat-db-concurrency.mjs`、`tests/test-group-db-concurrency.mjs` は `node <file>`。 `tests/test-member-free-concurrency.ts` は専用DB URL、`node --import tsx integration/test-notification-db-concurrency.ts` は隔離Docker DB |
@@ -116,7 +170,7 @@ lintは追跡済みのJS／TS系ソースと、Gitが無視しない新規ソー
 | INT-MEMBER | 暇ON APIから実キュー／ワーカーと模擬Expoまで | 4／Integration | 実装済み。 `tests/test-member-free-{api,entrypoint,push-integration}.mjs`。専用Auth・DB・設定、同一実行で生成したentrypoint証跡が前提 |
 | INT-END | 終了前通知の送信直前認可、フェンス・登録更新との競合、世代開始境界 | 3／Integration | `npm run test:integration:free-end` は `tests/test-chat-push-integration.mjs` の3種類の実ワーカー統合テストを実行する。専用GoTrue・PostgREST・PG17・Express、最終Expo HTTPのみ模擬。終了前通知はDBに用意したclaimを用いて、複数ページの配送、対象世代の除外、古い無効トークン応答による新登録の削除防止を検証。再試行・lease再取得・送信許可応答断は別実行 `IMAHIMA_WORKER_FAULTS_ONLY=1` のケースであり、通常コマンドの成功に含めない。受信者選定全仕様の網羅・実機配送は未保証 |
 | INT-CHAT-PUSH | Actual JWT -> Express entrypoint/worker -> mocked Expo | 4/Integration | Implemented in `tests/test-chat-push-integration.mjs` with dedicated GoTrue/PostgREST/PG17 and actual workers. Final Expo HTTP only is mocked. Manual isolated evidence is separate from the baseline CI run; CI integration remains follow-up work. |
-| DB-MIGRATIONS | 台帳全38本の空DB適用、既存データ付き更新、権限 | 2／DB | 部分実装。Issue #35の `verify:migrations` 等とSQL監査は過去の対象版・専用環境に依存。現行の全適用とアップグレードのCI証跡が未整備 |
+| DB-MIGRATIONS | 台帳全39本の空DB適用、既存データ付き更新、権限 | 2／DB | 部分実装。Issue #35の `verify:migrations` 等とSQL監査は過去の対象版・専用環境に依存。現行の全適用とアップグレードのCI証跡が未整備 |
 | UI-E2E | 実ExpoアプリとAPI／Authの結合、セッションの復元 | 5／Integration | 未実装。モックによる表示・ストレージ検証あり |
 | DEVICE-PUSH | Expo受付、端末受信、表示・操作 | 4/6／Device | 隔離統合テストでは Expo への最終送信を模擬。実機での受信と通知操作は Issue #50 で管理 |
 
@@ -148,7 +202,7 @@ $db.tests
 
 Offlineの成功条件は終了コード0、`status=passed`、`errors` が空、全22ファイルが成功し、`fail/cancelled/skipped/todo` がすべて0であること。失敗したファイルの `stdout`、`stderr`、`error`、`timedOut` をJSONで確認する。`OFFLINE_TEST_REPORT` 未指定時はJSONを保存せず、端末ログのみになる。
 
-DBの成功条件は終了コード0、`status=passed`、setup 8項目とSQL 6本が成功し、各SQLの `completed=true`、`rollback=true`、`cleanup=passed` であること。期待ブロック数は `group_mvp` 3、`group_availability` 2、`group_chat_mvp` 8、`logout_device_tokens` 3、`device_registration_recovery` 3、`device_registration_rpc` 8。失敗時は `failure` と各setup／testの `error`、`stderr`、`exitCode` を確認する。SQLの生ログは保存せず、SQLSTATE・入力行と安全な分類のみを残す。DB用環境変数の未指定時は `.runtime/backend-db/<runId>/report.json` が保存先になる。
+DBの成功条件は終了コード0、`status=passed`、setup 17項目とSQL 7本が成功し、各SQLの `completed=true`、`rollback=true`、`timerConcurrency.status=passed`（5ケース）、`cleanup=passed` であること。期待ブロック数は `group_mvp` 3、`group_availability` 2、`group_chat_mvp` 8、`logout_device_tokens` 3、`device_registration_recovery` 3、`device_registration_rpc` 8、`custom_free_timer` 7。失敗時は `failure` と各setup／testの `error`、`stderr`、`exitCode` を確認する。SQLの生ログは保存せず、SQLSTATE・入力行と安全な分類のみを残す。DB用環境変数の未指定時は `.runtime/backend-db/<runId>/report.json` が保存先になる。
 
 `running`／`pending`／`interrupted` は成功ではない。JSONが存在しない場合も成功とせず、起動・出力先のエラーを確認する。cleanup失敗や中断時は同じ `DB_TEST_REPORT` を維持して `node scripts/test-db.mjs --cleanup` を実行し、JSONのcleanup結果を再確認する。接続先・コンテナ所有確認のガードは解除しない。確認後は `Remove-Item Env:OFFLINE_TEST_REPORT, Env:DB_TEST_REPORT` でこのセッションの出力先指定を解除できる。
 

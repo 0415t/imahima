@@ -16,9 +16,11 @@ async function notifyExtendResult(result: ExtendFreeResult): Promise<void> {
             title: 'imahima',
             body: result.ok
                 ? '暇状態を30分延長しました。'
-                : result.reason === 'conflict'
-                    ? 'アプリを開いて現在の暇状態を確認してください。'
-                    : '延長できませんでした。アプリを開いて確認してください。',
+                : result.reason === 'timer-limit'
+                    ? '残り時間が24時間を超えるため延長できません。'
+                    : result.reason === 'conflict'
+                        ? 'アプリを開いて現在の暇状態を確認してください。'
+                        : '延長できませんでした。アプリを開いて確認してください。',
         },
         trigger: null,
     });
@@ -50,7 +52,7 @@ TaskManager.defineTask<Notifications.NotificationTaskPayload>(
         }
 
         if (result.ok) return Notifications.BackgroundNotificationTaskResult.NewData;
-        return result.reason === 'conflict'
+        return result.reason === 'conflict' || result.reason === 'timer-limit'
             ? Notifications.BackgroundNotificationTaskResult.NoData
             : Notifications.BackgroundNotificationTaskResult.Failed;
     }

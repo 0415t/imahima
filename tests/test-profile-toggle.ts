@@ -382,20 +382,36 @@ describe('PUT /profiles/me/is-free', () => {
     assert.deepEqual(await response.json(), { error: 'Unable to update availability' });
   });
 
-  it('rejects requests with invalid duration_minutes', async () => {
-    const response = await fetch(endpoint, {
-      method: 'PUT',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ is_free: true, duration_minutes: 45 }),
+  for (const duration of [1, 45, 60, 120, 1440, null]) {
+    it(`accepts duration_minutes=${duration}`, async () => {
+      const response = await fetch(endpoint, {
+        method: 'PUT', headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_free: true, duration_minutes: duration }),
+      });
+      assert.equal(response.status, 200);
+      assert.deepEqual(setIsFreeCalls, [{ userId: authenticatedUserId, isFree: true, durationMinutes: duration }]);
+      const body = await response.json();
+      assert.equal(body.is_free, true);
+      assert.equal(body.free_until === null, duration === null);
     });
+  }
 
-    assert.equal(response.status, 400);
-    assert.deepEqual(await response.json(), { error: 'duration_minutes must be one of: 30, 60, 120, 180, or null' });
-    assert.deepEqual(setIsFreeCalls, []);
-  });
+  for (const duration of [0, -1, 1441, 1.5, '60', true, false, [], {}]) {
+    it(`rejects invalid duration_minutes=${JSON.stringify(duration)} before calling RPC`, async () => {
+      const response = await fetch(endpoint, {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ is_free: true, duration_minutes: duration }),
+      });
+
+      assert.equal(response.status, 400);
+      assert.deepEqual(await response.json(), { error: 'duration_minutes must be an integer between 1 and 1440, or null' });
+      assert.deepEqual(setIsFreeCalls, []);
+    });
+  }
 
   it('handles concurrent on requests without overwriting the timer', async () => {
     let storedIsFree = false;
@@ -535,6 +551,16 @@ describe('POST /profiles/me/is-free/extend', () => {
     assert.ok(typeof body.free_until === 'string');
     assert.deepEqual(extendIsFreeCalls, [authenticatedUserId]);
   });
+
+  for (const error of [new Error('Cannot extend: remaining time would exceed 24 hours'),
+    { message: 'Cannot extend: remaining time would exceed 24 hours', code: 'P0001' }]) {
+    it('returns a terminal timer-limit conflict for an extension above 24 hours', async () => {
+      dependencies.extendIsFree = async () => ({ isFree: null, freeUntil: null, error });
+      const response = await fetch(endpoint, { method: 'POST', headers: { Authorization: `Bearer ${accessToken}` } });
+      assert.equal(response.status, 409);
+      assert.deepEqual(await response.json(), { error: 'Cannot extend: remaining time would exceed 24 hours', code: 'free-timer-limit' });
+    });
+  }
 
   it('returns 409 when not in an active timed free state', async () => {
     dependencies.extendIsFree = async (userId) => {
