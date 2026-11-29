@@ -8,7 +8,7 @@ Lv.1 は単体、Lv.2 はDB結合、Lv.3 は機能結合、Lv.4 はバックエ�
 
 PR #56のmainへのマージ `a208a5a9deb8367f9f0d48c09c3b12bb6717f020` を `feat/logout` に取り込んだ構成を対象とする。必須CIは `backend-static`、`backend-offline`、`backend-db` の3ジョブを維持する。Offlineの必須登録は22ファイル、DBはSQL 6本・setup 8項目。台帳のOffline検査やこの部分適用DBテストは全migrationのDB適用を検証しない。
 
-下の機能別マトリクスと「実行証跡と更新」の成功結果は、明記した過去SHAの記録として保持する。現行SHAに対するGitHub Actionsの結果は本更新では未検証で、過去の277件成功を現行20ファイルの結果として転記しない。今回のローカル検証は末尾の別記録で管理し、CI成功と区別する。専用環境が必要な延期DB・Integration・Deviceも現行SHAでは未検証。
+下の機能別マトリクスと「実行証跡と更新」の成功結果は、明記した過去SHAの記録として保持する。現行SHAに対するGitHub Actionsの結果は本更新では未検証で、過去の277件成功を現行22ファイルの結果として転記しない。今回のローカル検証は末尾の別記録で管理し、CI成功と区別する。専用環境が必要な延期DB・Integration・Deviceも現行SHAでは未検証。
 
 ## 機能別テストカバレッジマトリクス
 
@@ -46,13 +46,13 @@ PR #56のmainへのマージ `a208a5a9deb8367f9f0d48c09c3b12bb6717f020` を `fea
 
 全機能のLv.5は `UI-E2E` の未実装範囲。Lv.6の自動実機E2Eも未整備。表の「CI済」は対応する既存ケースの成功を示し、未知の異常系や機能の全仕様を網羅したことは意味しない。
 
-初期CIの受入範囲は、`backend-db` による **Lv.2の実PostgreSQL結合**と、`backend-offline` による **Lv.1およびモックを利用したLv.3の機能結合**。Offlineでは実HTTPをループバックで使う場合も、DBや上流サービスは注入・模擬する。実HTTP/APIから実PostgreSQLまでを通るLv.3は手動検証の資産があり、CIへの追加は別Issueで扱う。Lv.4〜6、全23マイグレーションの通し検証、延期中のSQL 6本は初期CIの対象外。
+現行CIの受入範囲は、`backend-db` による **Lv.2の実PostgreSQL結合**と、`backend-offline` による **Lv.1およびモックを利用したLv.3の機能結合**。Offlineでは実HTTPをループバックで使う場合も、DBや上流サービスは注入・模擬する。実HTTP/APIから実PostgreSQLまでを通るLv.3は手動検証の資産があり、CIへの追加は別Issueで扱う。Lv.4〜6、台帳全38マイグレーションの通し検証、延期中のSQL 6本は現行CIの対象外。
 
 | プロファイル | 入口・前提 | CI |
 | --- | --- | --- |
 | Static | Node 24.15.0／npm 11.12.1。ルートで `npm ci`、`npm run typecheck`、`npm run lint`。lint用に `npm ci --prefix verification/group-chat-local` と `npm ci --prefix verification/issue35` も実行 | `backend-static` |
 | Offline | `npm test`。ルートの依存のみ。ループバック、注入したAuth・DB応答、模擬Expoを利用 | `backend-offline` |
-| DB | `npm run test:db`。ローカルLinux Dockerと固定版PostgreSQL 16で代表SQL 4本を実行。残りのSQL／Nodeスクリプトは各行の専用環境で起動 | `backend-db`。並行系は任意候補 |
+| DB | `npm run test:db`。ローカルLinux Dockerと固定版PostgreSQL 16で代表SQL 6本を実行。残りのSQL／Nodeスクリプトは各行の専用環境で起動 | `backend-db`。並行系は任意候補 |
 | Integration | 専用Supabaseまたは承認済みの検証先。実Auth／PostgREST／Realtime、必要に応じて模擬Expo。既存環境を再利用する入口ではデータ・証跡の前提を確認 | 手動。自己完結したセットを任意CI候補とする |
 | Device | 専用アカウントと端末。受信・表示・タップ後の挙動を実機で判定 | 手動 |
 
@@ -90,11 +90,11 @@ lintは追跡済みのJS／TS系ソースと、Gitが無視しない新規ソー
 | HARNESS-02 | Expressの正常終了・強制終了とclose待機後のcleanup | 1 | `test-issue36-process.mjs` | 子プロセスのテストダブル。実Dockerの後始末は別の統合検証 |
 | LEDGER-01 | 台帳の固定prefix・依存順・適用前提・SQLハッシュ、追加migrationと改行差の検査 | 1 | `test-migration-ledger.mjs` | ファイルと一時fixtureのみ。DB接続・SQL適用なし。過去19ファイルのCI証跡には含まない |
 
-手動Offlineの `node --import tsx --test tests/test-chat-review.mjs` は、一時クローンへのGit操作と一時ファイル作成を伴うため今回の必須セットから外す。Issue #35 のOfflineは `npm --prefix verification/issue35 run test:offline`。22本時点の履歴を前提とする検査は、現行23本の合格証跡として使用しない。
+手動Offlineの `node --import tsx --test tests/test-chat-review.mjs` は、一時クローンへのGit操作と一時ファイル作成を伴うため今回の必須セットから外す。Issue #35 のOfflineは `npm --prefix verification/issue35 run test:offline`。22本時点の履歴を前提とする検査は、現行38本の合格証跡として使用しない。
 
 ## DB・Integration・Device
 
-`backend-db` は毎回作成したコンテナに対し、グループfixture、グループmigration、チャットfixture、チャットmigration、端末トークンmigrationの順に適用する。その後、グループ・チャット・端末ログアウトの必須SQL 4本を直列に実行する。コンテナはネットワークなし・公開ポートなし・データtmpfsで、SQLはコンテナ内のUnixソケットへ送る。全migration、実Auth・Realtime、通知ワーカーはそれぞれの専用環境で扱う。
+`backend-db` は毎回作成したコンテナに対し、グループfixture、グループmigration、チャットfixture、チャットmigration、端末トークンmigration、旧端末行fixture、端末復旧DDL、端末登録RPC migrationの8項目をこの順に適用する。その後、グループ・チャット・端末ログアウト・端末復旧の必須SQL 6本を直列に実行する。コンテナはネットワークなし・公開ポートなし・データtmpfsで、SQLはコンテナ内のUnixソケットへ送る。全migration、実Auth・Realtime、通知ワーカーはそれぞれの専用環境で扱う。
 
 新規 `supabase/tests/**/*.test.sql` は [DBランナー](../../scripts/test-db.mjs) の必須一覧または理由付きの延期一覧に登録する。必須テストが追加・変更された場合は、検証ブロック数と完了条件も確認する。ローカル実行では `.runtime/backend-db/` に実行ごとのJSONを保存し、`DB_TEST_REPORT` で保存先を指定できる。Docker接続先は既定のローカルソケット・Windows名前付きパイプに限定し、Docker環境変数による接続先の上書きやローカルDBの接続情報は使用しない。
 
@@ -106,6 +106,7 @@ lintは追跡済みのJS／TS系ソースと、Gitが無視しない新規ソー
 | DB-GROUP | 作成・参加・退出、所属・暇表示 | 2／DB | 実装済み。 `group_mvp.test.sql`、`group_availability.test.sql` |
 | DB-CHAT | 送信・重複・削除・quota・RLS | 2／DB | 実装済み。 `group_chat_mvp.test.sql` |
 | DB-LOGOUT | 端末トークンの削除・RLS、他端末と他アカウントの分離、削除の再試行、暇状態の維持 | 2／DB | `logout_device_tokens.test.sql`。実テーブルとRPC、隔離Auth fixture |
+| DB-DEVICE | 端末復旧DDLの制約・権限、登録・無効化RPC | 2／DB | `device_registration_recovery.test.sql`、`device_registration_rpc.test.sql`。必須SQL 6本のうち2本。限定fixtureと部分migrationであり、実GoTrueや後続migrationの検証ではない |
 | DB-TIMER | 通知延長、claim期限・再試行 | 2／DB | 実装済み。 `extend_from_notification.test.sql`、`free_end_notification_claims.test.sql`、`group_timer_notifications.test.sql`、`notification_processing_retry.test.sql` |
 | DB-OUTBOX | 暇ON／チャット宛先と更新の原子性、lease・backoff | 2/3／DB | 実装済み。 `member_free_notifications.test.sql` と `node --import tsx tests/test-chat-message-db.mjs`。後者は専用PG17、`ISSUE36_PG_BIN`、模擬Push |
 | DB-RACE | 並行送信・退出・quota・通知claim・タイマー | 2/3／DB | 実装済み。 `tests/test-chat-db-concurrency.mjs`、`tests/test-group-db-concurrency.mjs` は `node <file>`。 `tests/test-member-free-concurrency.ts` は専用DB URL、`node --import tsx integration/test-notification-db-concurrency.ts` は隔離Docker DB |
@@ -113,9 +114,9 @@ lintは追跡済みのJS／TS系ソースと、Gitが無視しない新規ソー
 | INT-AUTH | 登録、セッション復元、暇状態の延長 | 3/4／Integration | 実装済み。 `npm run test:login`、`test:persistence`、`test:integration:extend`。専用ユーザー・Auth、延長はAPI・DBも使用 |
 | INT-CHAT | 実JWT、チャット／グループ、退出・アーカイブの権限、Realtime正負対照と再接続 | 4／Integration | 実装済み。 `tests/test-chat-db.ts` の `CHAT_LOCAL_DB=1` ケース、`verification/group-chat-local` の `test:integration`、`test:final`、`test:archive`、`test:timeouts`。診断は受信欠落を別途判定 |
 | INT-MEMBER | 暇ON APIから実キュー／ワーカーと模擬Expoまで | 4／Integration | 実装済み。 `tests/test-member-free-{api,entrypoint,push-integration}.mjs`。専用Auth・DB・設定、同一実行で生成したentrypoint証跡が前提 |
-| INT-END | 終了前通知の受信者、再試行、競合 | 3／Integration | 実装済み。 `npm run test:integration:free-end`。ローカルAuth Admin・DB、模擬Push |
+| INT-END | 終了前通知の送信直前認可、フェンス・登録更新との競合、世代開始境界 | 3／Integration | `npm run test:integration:free-end` は `tests/test-chat-push-integration.mjs` の3種類の実ワーカー統合テストを実行する。専用GoTrue・PostgREST・PG17・Express、最終Expo HTTPのみ模擬。終了前通知はDBに用意したclaimを用いて、複数ページの配送、対象世代の除外、古い無効トークン応答による新登録の削除防止を検証。再試行・lease再取得・送信許可応答断は別実行 `IMAHIMA_WORKER_FAULTS_ONLY=1` のケースであり、通常コマンドの成功に含めない。受信者選定全仕様の網羅・実機配送は未保証 |
 | INT-CHAT-PUSH | Actual JWT -> Express entrypoint/worker -> mocked Expo | 4/Integration | Implemented in `tests/test-chat-push-integration.mjs` with dedicated GoTrue/PostgREST/PG17 and actual workers. Final Expo HTTP only is mocked. Manual isolated evidence is separate from the baseline CI run; CI integration remains follow-up work. |
-| DB-MIGRATIONS | 全23本の空DB適用、既存データ付き更新、権限 | 2／DB | 部分実装。Issue #35の `verify:migrations` 等とSQL監査は対象版・専用環境に依存。現行の全適用とアップグレードのCI証跡が未整備 |
+| DB-MIGRATIONS | 台帳全38本の空DB適用、既存データ付き更新、権限 | 2／DB | 部分実装。Issue #35の `verify:migrations` 等とSQL監査は過去の対象版・専用環境に依存。現行の全適用とアップグレードのCI証跡が未整備 |
 | UI-E2E | 実ExpoアプリとAPI／Authの結合、セッションの復元 | 5／Integration | 未実装。モックによる表示・ストレージ検証あり |
 | DEVICE-PUSH | Expo受付、端末受信、表示・操作 | 4/6／Device | 隔離統合テストでは Expo への最終送信を模擬。実機での受信と通知操作は Issue #50 で管理 |
 
