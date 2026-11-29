@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { verifyCustomTimerConcurrency } from '../tests/helpers/custom-timer-concurrency.mjs';
 
 const image = 'docker.io/library/postgres:16.16-bookworm';
 const data = '/var/lib/postgresql/data';
@@ -16,6 +17,15 @@ const setup = [
   'supabase/tests/fixtures/device_registration_legacy_row.sql',
   'supabase/migrations/20261125000000_device_registration_recovery_foundation.sql',
   'supabase/migrations/20261126000000_device_registration_recovery_rpc.sql',
+  'supabase/migrations/20261105000000_set_profile_is_free_atomic.sql',
+  'supabase/migrations/20261105000001_extend_profile_is_free.sql',
+  'supabase/migrations/20261106000000_auto_expire_free_status.sql',
+  'supabase/migrations/20261107000000_free_end_notification_claims.sql',
+  'supabase/migrations/20261110000000_extend_profile_is_free_from_notification.sql',
+  'supabase/migrations/20261112000000_member_free_notifications.sql',
+  'supabase/migrations/20261117000001_fix_timer_lock_time_and_notification_retry.sql',
+  'supabase/tests/fixtures/custom_timer_environment.sql',
+  'supabase/migrations/20261210000000_custom_free_timer.sql',
 ];
 const required = {
   'group_mvp.test.sql': 3,
@@ -24,6 +34,7 @@ const required = {
   'logout_device_tokens.test.sql': 3,
   'device_registration_recovery.test.sql': 3,
   'device_registration_rpc.test.sql': 8,
+  'custom_free_timer.test.sql': 7,
 };
 const deferred = {
   'extend_from_notification.test.sql': '通知からの延長RPCとAuth互換fixture',
@@ -275,6 +286,16 @@ if (recovery) {
     }
     for (const entry of report.setup) runSql(report, entry, docker, id, runId);
     for (const entry of report.tests) runSql(report, entry, docker, id, runId, required[entry.file.split('/').at(-1)]);
+    report.timerConcurrency = { status: 'running' };
+    save(report);
+    try {
+      const cases = await verifyCustomTimerConcurrency({ id, endpoint: report.endpoint, env,
+        query: sql => checked(psql(docker, id, ['-c', sql]), 'Timer concurrency SQL failed') });
+      report.timerConcurrency = { status: 'passed', cases };
+    } catch (error) {
+      report.timerConcurrency = { status: 'failed' };
+      throw error;
+    }
     report.status = 'passed';
   } catch (error) {
     report.status = 'failed';

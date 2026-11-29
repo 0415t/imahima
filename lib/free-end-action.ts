@@ -3,7 +3,7 @@ export const EXTEND_30_ACTION = 'extend_30';
 
 export type ExtendFreeResult =
   | { ok: true; freeUntil: string }
-  | { ok: false; reason: 'not-configured' | 'not-authenticated' | 'conflict' | 'server-error' };
+  | { ok: false; reason: 'not-configured' | 'not-authenticated' | 'conflict' | 'timer-limit' | 'server-error' };
 
 export function extractNotificationId(response: unknown): string | null {
   if (!response || typeof response !== 'object' || !('actionIdentifier' in response) ||
@@ -82,6 +82,9 @@ export function createExtendClient(options: {
           }
           // 別ハンドラで処理済みの場合もDBから再取得する。
           options.onChanged();
+          if (errorBody && typeof errorBody === 'object' && 'code' in errorBody && errorBody.code === 'free-timer-limit') {
+            return { ok: false, reason: 'timer-limit' };
+          }
           return { ok: false, reason: 'conflict' };
         }
         if (!response.ok) return { ok: false, reason: 'server-error' };

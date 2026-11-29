@@ -27,7 +27,7 @@ export async function waitFor(check, label, signal, timeout = 15000, interval = 
   throw new Error(`Timed out: ${label}`);
 }
 
-export function createStack(signal, { allowSignup = false, migrationThrough } = {}) {
+export function createStack(signal, { allowSignup = false, migrationThrough, onMigration = () => {}, matchGatewayIssuer = false } = {}) {
   const label = 'imahima.issue36.run';
   const run = randomUUID();
   const networkName = 'imahima-issue36-' + run;
@@ -211,13 +211,20 @@ export function createStack(signal, { allowSignup = false, migrationThrough } = 
       ALTER ROLE authenticator PASSWORD '${restPassword}';`);
     identity = admin(identityQuery);
     assert.match(identity,new RegExp('^postgres\\|[0-9]+\\|17[0-9]{4}\\|'+run+'$'));
+    // The production entrypoint derives the JWT issuer from SUPABASE_URL.
+    // Bind its owned gateway first when testing that exact configuration.
+    if (matchGatewayIssuer) {
+      gateway = createServer();
+      await new Promise((resolve,reject)=>{gateway.once('error',reject);gateway.listen(0,'127.0.0.1',resolve);});
+    }
+    const authIssuer = matchGatewayIssuer ? `http://127.0.0.1:${gateway.address().port}/auth/v1` : 'http://127.0.0.1/auth/v1';
     const auth = create('auth',{
-      GOTRUE_API_HOST:'0.0.0.0', GOTRUE_API_PORT:'9999', API_EXTERNAL_URL:'http://127.0.0.1/auth/v1',
+      GOTRUE_API_HOST:'0.0.0.0', GOTRUE_API_PORT:'9999', API_EXTERNAL_URL:authIssuer,
       GOTRUE_DB_DRIVER:'postgres', GOTRUE_DB_DATABASE_URL:`postgres://supabase_auth_admin:${authPassword}@db:5432/${database}?sslmode=disable`,
       GOTRUE_SITE_URL:'http://127.0.0.1', GOTRUE_DISABLE_SIGNUP:String(!allowSignup), GOTRUE_EXTERNAL_EMAIL_ENABLED:'true',
       GOTRUE_MAILER_AUTOCONFIRM:'true', GOTRUE_JWT_SECRET:secret, GOTRUE_JWT_AUD:'authenticated',
       GOTRUE_JWT_ADMIN_ROLES:'service_role', GOTRUE_JWT_DEFAULT_GROUP_NAME:'authenticated', GOTRUE_JWT_EXP:'3600',
-      GOTRUE_JWT_ISSUER:'http://127.0.0.1/auth/v1',
+      GOTRUE_JWT_ISSUER:authIssuer,
       GOTRUE_LOG_LEVEL:'warn',
     });
     docker(['start',auth]);
@@ -232,6 +239,7 @@ export function createStack(signal, { allowSignup = false, migrationThrough } = 
       try {
         admin("BEGIN; SET LOCAL ROLE postgres; SET LOCAL imahima.room_classification='[]';\n"+
           transactionBody(sql)+'\nCOMMIT;');
+        onMigration(version);
       } catch(error) { throw new Error(`Isolated migration ${version}: ${error.message}`); }
     }
     const rest = create('rest',{
@@ -242,7 +250,8 @@ export function createStack(signal, { allowSignup = false, migrationThrough } = 
     const restOrigin = 'http://rest:3000';
     await waitFor(()=>healthy(restOrigin+'/'),'real PostgREST',signal,30000);
     const traffic = new Map();
-    gateway = createServer(async (req,res) => {
+    gateway ??= createServer();
+    gateway.on('request', async (req,res) => {
       try {
         const raw = req.url ?? '';
         const match = /^\/(auth|rest)\/v1(\/[^#]*)$/.exec(raw);
@@ -261,7 +270,9 @@ export function createStack(signal, { allowSignup = false, migrationThrough } = 
         res.writeHead(result.status,{'Content-Type':result.contentType||'application/json'}).end(result.body);
       } catch { res.writeHead(502).end(); }
     });
-    await new Promise((resolve,reject)=>{gateway.once('error',reject);gateway.listen(0,'127.0.0.1',resolve);});
+    if (!gateway.listening) {
+      await new Promise((resolve,reject)=>{gateway.once('error',reject);gateway.listen(0,'127.0.0.1',resolve);});
+    }
     verifyIdentity();
     return { url:`http://127.0.0.1:${gateway.address().port}`, anon:key('anon'), service:key('service_role'), traffic, testJwt: key };
   }

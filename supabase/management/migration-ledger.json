@@ -679,6 +679,26 @@
           "Apply after migration 37; pause registration traffic and preserve verifier role grants"
         ]
       }
+    },
+    {
+      "version": "20261210000000",
+      "name": "custom_free_timer",
+      "file": "20261210000000_custom_free_timer.sql",
+      "dependsOn": [
+        "20261209000000",
+        "20261117000001",
+        "20261118000001"
+      ],
+      "gitBlob": "a66e5299ac0dabc336e28f0c6727054d26e53d3f",
+      "sourceSha256": "c81138d6e8d7ea06782f0622cf747cdb2b87c836345ae6cc8e8b7644fe7afad9",
+      "sharedHistorySha256": null,
+      "apply": {
+        "role": "postgres",
+        "transaction": "required",
+        "preconditions": [
+          "Apply prior timer and notification hardening migrations; preserve existing RPC owners and execute grants; do not apply to shared DB without approval"
+        ]
+      }
     }
   ]
 }

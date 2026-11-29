@@ -12,7 +12,7 @@ export type AvailabilityDependencies = {
   setIsFree: (
     userId: string,
     newIsFree: boolean,
-    durationMinutes?: number
+    durationMinutes?: number | null
   ) => Promise<{ isFree: boolean | null; freeUntil: string | null; error: unknown | null }>;
   extendIsFree: (
     userId: string
@@ -102,8 +102,9 @@ export function createApp(
     }
 
     const durationMinutes = request.body?.duration_minutes;
-    if (durationMinutes !== undefined && durationMinutes !== null && ![30, 60, 120, 180].includes(durationMinutes)) {
-      response.status(400).json({ error: 'duration_minutes must be one of: 30, 60, 120, 180, or null' });
+    if (durationMinutes !== undefined && durationMinutes !== null &&
+        (typeof durationMinutes !== 'number' || !Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 1440)) {
+      response.status(400).json({ error: 'duration_minutes must be an integer between 1 and 1440, or null' });
       return;
     }
 
@@ -173,6 +174,10 @@ export function createApp(
           errorMessage = String(extendError);
         }
 
+        if (errorMessage === 'Cannot extend: remaining time would exceed 24 hours') {
+          response.status(409).json({ error: errorMessage, code: 'free-timer-limit' });
+          return;
+        }
         if (errorMessage === 'Cannot extend: not in an active timed free state') {
           response.status(409).json({ error: 'Cannot extend: not in an active timed free state' });
           return;
@@ -242,6 +247,10 @@ export function createApp(
           errorMessage = String(extendError);
         }
 
+        if (errorMessage === 'Cannot extend: remaining time would exceed 24 hours') {
+          response.status(409).json({ error: errorMessage, code: 'free-timer-limit' });
+          return;
+        }
         if (errorMessage === 'Cannot extend: notification claim is processing') {
           response.status(409).json({ error: errorMessage, code: 'notification-processing' });
           return;

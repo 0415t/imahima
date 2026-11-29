@@ -9,6 +9,18 @@ const response = (data: unknown = { type: 'free_end', notificationId: 'claim-1',
 const until = '2026-11-10T12:30:00.000Z';
 
 describe('notification 30 minute extension', () => {
+  for (const path of ['/profiles/me/is-free/extend', '/profiles/me/is-free/extend-from-notification']) {
+    it(`does not retry a timer-limit rejection at ${path}`, async () => {
+      let calls = 0;
+      let refreshes = 0;
+      const post = createExtendClient({ apiUrl: 'https://api.example.test', getAccessToken: async () => 'token',
+        onChanged: () => { refreshes += 1; }, sleep: async () => assert.fail('limit is terminal'),
+        fetch: async () => { calls += 1; return Response.json({ code: 'free-timer-limit' }, { status: 409 }); } });
+      assert.deepEqual(await post(path), { ok: false, reason: 'timer-limit' });
+      assert.equal(calls, 1);
+      assert.equal(refreshes, 1);
+    });
+  }
   it('ignores unrelated actions and malformed payloads', () => {
     for (const value of [null, {}, response(null), response({ type: 'free_end', notificationId: '' }),
       response({ type: 'other', notificationId: 'claim-1' }), { ...response(), actionIdentifier: 'default' }]) {

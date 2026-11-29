@@ -28,6 +28,7 @@ const files = [
 ];
 
 const excluded = {
+  'tests/test-custom-free-timer-integration.mjs': ['Integration', 'Isolated Supabase 39-migration rebuild/upgrade and production HTTP timer APIs'],
   'tests/test-chat-db-concurrency.mjs': ['DB', '隔離PostgreSQLの並行接続'],
   'tests/test-chat-db.ts': ['DB / Integration', '隔離PostgreSQLまたは実Auth・PostgREST'],
   'tests/test-chat-lock-timeout.mjs': ['DB', '隔離PostgreSQLのロック待ち'],

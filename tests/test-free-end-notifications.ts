@@ -55,6 +55,19 @@ function createMocks(overrides: Partial<FreeEndNotificationDependencies> = {}) {
 }
 
 describe('free-end notification poller', () => {
+  for (const minutes of [1, 2, 3, 4, 5]) {
+    it(`uses a time-independent reminder for a ${minutes}-minute timer`, async () => {
+      const freeUntil = new Date(Date.now() + minutes * 60_000).toISOString();
+      const { dependencies, log } = createMocks({
+        claimNotifications: async () => ({ claims: [{ ...baseClaim, freeUntil }], error: null }),
+      });
+      await createFreeEndNotificationPoller(dependencies).runOnce();
+      assert.equal(log.sends.length, 1);
+      assert.equal(log.sends[0].message.body, '暇な時間がもうすぐ終了します。');
+      assert.equal(log.sends[0].message.data?.expectedFreeUntil, freeUntil);
+      assert.equal(log.completions[0].status, 'sent');
+    });
+  }
   for (const delayedPage of [null, '1']) {
     it(`skips the Expo request if authorization for page ${delayedPage ?? 'first'} returns at expiration`, async t => {
       const expiry = Date.parse(baseClaim.freeUntil);

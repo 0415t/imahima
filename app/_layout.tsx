@@ -97,7 +97,7 @@ export default function RootLayout() {
     const processResponse = async (response: Notifications.NotificationResponse) => {
       if (!isActive) return;
       const result = await handleFreeEndAction(response);
-      if (isActive && logoutFlow.revision() === revision && result && (result.ok || result.reason === 'conflict' || result.reason === 'not-authenticated')) {
+      if (isActive && logoutFlow.revision() === revision && result && (result.ok || result.reason === 'conflict' || result.reason === 'timer-limit' || result.reason === 'not-authenticated')) {
         const last = await Notifications.getLastNotificationResponseAsync();
         if (isActive && logoutFlow.revision() === revision &&
             last?.notification.request.identifier === response.notification.request.identifier &&

@@ -27,7 +27,7 @@ for (const platform of ['ios', 'android', 'web']) {
   });
 }
 
-for (const timing of ['simultaneous', 'after-completion']) {
+for (const timing of ['simultaneous', 'after-completion', 'timer-limit']) {
   it(`handles iOS launch and listener responses ${timing} without extending twice`, async () => {
     const response = { actionIdentifier: 'extend_30', notification: {
       request: { identifier: 'ios-launch-1', content: { data: { type: 'free_end', notificationId: 'claim-1' } } },
@@ -43,6 +43,7 @@ for (const timing of ['simultaneous', 'after-completion']) {
       fetch: async (_url, init) => {
         assert.deepEqual(JSON.parse(init?.body as string), { claim_id: 'claim-1' });
         requests += 1;
+        if (timing === 'timer-limit') return Response.json({ code: 'free-timer-limit' }, { status: 409 });
         // The DB enforces this claim/free_until match, including across JS runtimes.
         if (until !== originalUntil) return new Response(null, { status: 409 });
         until += 30 * 60_000;
@@ -82,8 +83,8 @@ for (const timing of ['simultaneous', 'after-completion']) {
       if (timing === 'after-completion') await setImmediate();
       listener(response);
       await setImmediate();
-      assert.equal(until - originalUntil, 30 * 60_000);
-      assert.equal(requests, timing === 'simultaneous' ? 1 : 2);
+      assert.equal(until - originalUntil, timing === 'timer-limit' ? 0 : 30 * 60_000);
+      assert.equal(requests, timing === 'after-completion' ? 2 : 1);
       assert.equal(last, null);
       assert.ok(clears >= 1);
     } finally { if (typeof cleanup === 'function') cleanup(); }
@@ -127,6 +128,7 @@ it('keeps sign-in mounted and gates authenticated screens until preparation succ
 for (const result of [
   { ok: true, freeUntil: '2026-11-17T12:00:00.000Z' },
   { ok: false, reason: 'conflict' },
+  { ok: false, reason: 'timer-limit' },
   { ok: false, reason: 'server-error' },
   { ok: false, reason: 'not-authenticated' },
 ] as const) {
@@ -154,7 +156,8 @@ for (const result of [
       return;
     }
     assert.equal(bodies.length, 1);
-    assert.equal(bodies[0], result.ok ? '暇状態を30分延長しました。' : result.reason === 'conflict'
+    assert.equal(bodies[0], result.ok ? '暇状態を30分延長しました。' : result.reason === 'timer-limit'
+      ? '残り時間が24時間を超えるため延長できません。' : result.reason === 'conflict'
       ? 'アプリを開いて現在の暇状態を確認してください。'
       : '延長できませんでした。アプリを開いて確認してください。');
   });
