@@ -11,7 +11,8 @@ import { cleanEnv, createStack, waitFor } from './helpers/issue36-stack.mjs';
 const cwd = new URL('../', import.meta.url);
 const sqlLiteral = text => "'" + text.replaceAll("'", "''") + "'";
 const failureStatuses = [401,403];
-const faultsOnly = process.env.IMAHIMA_WORKER_FAULTS_ONLY === '1';
+const currentLogoutOnly = process.env.IMAHIMA_CURRENT_LOGOUT_WORKER_FAULTS_ONLY === '1';
+const faultsOnly = process.env.IMAHIMA_WORKER_FAULTS_ONLY === '1' || currentLogoutOnly;
 
 test('Real Supabase and Express notification workers to mocked Expo', {timeout:420000}, async t => {
   const interrupt=new AbortController();
@@ -40,6 +41,7 @@ test('Real Supabase and Express notification workers to mocked Expo', {timeout:4
   const makeToken = () => `ExpoPushToken[issue36_${randomUUID().replaceAll('-','')}]`;
   const auth = {};
   const fakeTokens = [];
+  let currentLogout;
 
   try {
     const config = await stack.start();
@@ -105,6 +107,10 @@ test('Real Supabase and Express notification workers to mocked Expo', {timeout:4
           return data.access_token;
         },
       };
+    }
+    if (currentLogoutOnly) {
+      const { currentLogoutWorkerFixture } = await import('./helpers/current-logout-worker.mjs');
+      currentLogout = await currentLogoutWorkerFixture(stack, config, request, origin => localOrigins.add(origin));
     }
     async function startServer(worker, barrierId='', deliveryKind='chat_message', authorizationId='', invalidToken='', dropAuthorization=false) {
       const messages=[];
@@ -332,7 +338,12 @@ test('Real Supabase and Express notification workers to mocked Expo', {timeout:4
     if (faultsOnly) for (const kind of ['free_end','member_free','chat_message']) {
       await runCase(kind+': remaining delivery fault cases',async()=>{
         const recipient=auth.eligible, other=auth.outsider;
-        const victim=await managed(recipient,20);
+        let victim;
+        if(currentLogoutOnly) {
+          const victimToken=makeToken();
+          fakeTokens.push(victimToken);
+          victim=await currentLogout.device(recipient,victimToken);
+        } else victim=await managed(recipient,20);
         const sibling=await managed(recipient,20);
         let id,table;
         if(kind==='free_end') {
@@ -375,31 +386,54 @@ test('Real Supabase and Express notification workers to mocked Expo', {timeout:4
         assert.match(expiredLease,/^[0-9a-f-]{36}$/);
         assert.notEqual(expiredLease,discarded.lease);
         stack.query(`UPDATE public.${table} SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE id='${id}';`);
-        const digest=()=>randomBytes(32).toString('hex');
-        const nonce=digest();
-        const recovery=JSON.parse(stack.query(`SELECT push_private.issue_device_challenge('${victim.installation}',1,'begin_session_logout',decode('${nonce}','hex'));
-          SELECT push_private.begin_device_session_logout('${victim.installation}','${recipient.id}','${victim.session}',
-            '${randomUUID()}',1,decode('${nonce}','hex'));`).split(/\r?\n/).at(-1));
-        await request(config.url,'/auth/v1/logout?scope=local',{method:'POST',jwt:victim.jwt,body:{},status:204});
-        for (const purpose of ['confirm','ack']) {
-          const attempt=digest();
-          stack.query(`SELECT push_private.issue_scoped_logout_recovery_challenge('${victim.installation}',1,'${purpose}',
-            '${recovery.recoveryId}',decode('${attempt}','hex'),NULL);
-            SELECT push_private.apply_scoped_logout_recovery('${victim.installation}',1,'${purpose}',
-            '${recovery.recoveryId}',decode('${attempt}','hex'),NULL);`);
-        }
-        const replacementJwt=await other.newSession();
-        const replacementSession=JSON.parse(Buffer.from(replacementJwt.split('.')[1],'base64url')).session_id;
-        const replacementToken=makeToken(), opening=digest();
+        const replacementToken=makeToken();
         fakeTokens.push(replacementToken);
-        stack.query(`BEGIN; SET LOCAL ROLE postgres;
-          SELECT push_private.issue_device_challenge('${victim.installation}',1,'enroll',decode('${opening}','hex'));
-          INSERT INTO public.user_device_tokens(user_id,expo_push_token,platform,installation_id,generation,registration_revision)
-          VALUES ('${other.id}',${sqlLiteral(replacementToken)},'android','${victim.installation}',
-            push_private.open_device_generation('${victim.installation}','${other.id}','${replacementSession}',1,
-              decode('${opening}','hex')),1); COMMIT;`);
+        let replacement;
+        if(currentLogoutOnly) {
+          replacement=await victim.switchTo(other,replacementToken);
+          // Signed HTTP logout can outlive the worker's real request deadline.
+          // Observe that timeout rather than racing a retry against its completion.
+          await waitFor(()=>status()==='failed','expired sender records its real timeout',signal,35000);
+          assert.deepEqual(sent(),[]);
+          assert.equal(stack.query(`SELECT lease_token FROM public.${table} WHERE id='${id}';`),expiredLease);
+          assert.deepEqual((await rpc('authorize_notification_delivery',{
+            p_kind:kind,p_notification:id,p_lease:expiredLease,p_after:null,
+          })).data,{eligible:false,targets:[],cursor:null});
+          if(kind!=='free_end') stack.query(`UPDATE public.${table} SET next_attempt_at=clock_timestamp() WHERE id='${id}';`);
+        } else {
+          // Retain the historical fault profile unchanged as a separate regression.
+          const digest=()=>randomBytes(32).toString('hex');
+          const nonce=digest();
+          const recovery=JSON.parse(stack.query(`SELECT push_private.issue_device_challenge('${victim.installation}',1,'begin_session_logout',decode('${nonce}','hex'));
+            SELECT push_private.begin_device_session_logout('${victim.installation}','${recipient.id}','${victim.session}',
+              '${randomUUID()}',1,decode('${nonce}','hex'));`).split(/\r?\n/).at(-1));
+          await request(config.url,'/auth/v1/logout?scope=local',{method:'POST',jwt:victim.jwt,body:{},status:204});
+          for(const purpose of ['confirm','ack']) {
+            const attempt=digest();
+            stack.query(`SELECT push_private.issue_scoped_logout_recovery_challenge('${victim.installation}',1,'${purpose}',
+              '${recovery.recoveryId}',decode('${attempt}','hex'),NULL);
+              SELECT push_private.apply_scoped_logout_recovery('${victim.installation}',1,'${purpose}',
+              '${recovery.recoveryId}',decode('${attempt}','hex'),NULL);`);
+          }
+          const replacementJwt=await other.newSession();
+          const replacementSession=JSON.parse(Buffer.from(replacementJwt.split('.')[1],'base64url')).session_id;
+          const opening=digest();
+          stack.query(`BEGIN; SET LOCAL ROLE postgres;
+            SELECT push_private.issue_device_challenge('${victim.installation}',1,'enroll',decode('${opening}','hex'));
+            INSERT INTO public.user_device_tokens(user_id,expo_push_token,platform,installation_id,generation,registration_revision)
+            VALUES ('${other.id}',${sqlLiteral(replacementToken)},'android','${victim.installation}',
+              push_private.open_device_generation('${victim.installation}','${other.id}','${replacementSession}',1,
+                decode('${opening}','hex')),1); COMMIT;`);
+        }
         const reclaimed=await startServer(true,'',kind,id);
-        await waitFor(()=>reclaimed.messages.find(m=>m.type==='authorization-held'),'new worker reclaimed expired lease',signal);
+        try {
+          await waitFor(()=>reclaimed.messages.find(m=>m.type==='authorization-held'),'new worker reclaimed expired lease',signal);
+        } catch(error) {
+          console.log(JSON.stringify({kind,claimState:JSON.parse(stack.query(`SELECT json_build_object(
+            'status',status,'attempts',attempts,'nextAttempt',to_jsonb(n)->'next_attempt_at','leaseExpires',lease_expires_at)
+            FROM public.${table} n WHERE id='${id}';`)),workerEvents:reclaimed.messages.map(message=>message.type)}));
+          throw error;
+        }
         const newLease=lease();
         assert.match(newLease,/^[0-9a-f-]{36}$/);
         assert.notEqual(newLease,expiredLease);
@@ -415,6 +449,7 @@ test('Real Supabase and Express notification workers to mocked Expo', {timeout:4
         await sync(reclaimed);
         assert.deepEqual(sent().sort(),[recipient.token,sibling.token].sort());
         assert.equal(stack.query(`SELECT count(*) FROM public.user_device_tokens WHERE expo_push_token=${sqlLiteral(replacementToken)};`),'1');
+        replacement?.assertUnchanged();
         await stop(reclaimed);
         stack.query(`BEGIN; SET LOCAL ROLE postgres; DELETE FROM public.user_device_tokens
           WHERE installation_id IN ('${victim.installation}','${sibling.installation}'); COMMIT;`);
@@ -605,6 +640,8 @@ test('Real Supabase and Express notification workers to mocked Expo', {timeout:4
   } finally {
     directAgent.destroy();
     const results=await Promise.all(servers.map(({child,done,ended})=>stopIssue36Server(child,done,ended)));
+    let logoutCleanupError;
+    try { await currentLogout?.stop(); } catch(error) { logoutCleanupError=error; }
     try {
       await stack.stop();
     } finally {
@@ -612,6 +649,7 @@ test('Real Supabase and Express notification workers to mocked Expo', {timeout:4
       process.removeListener('SIGTERM',terminate);
     }
     console.log('Issue #36: owned test processes and Docker resources removed');
+    if(logoutCleanupError) throw logoutCleanupError;
     for(const result of results) assert.equal(result.code,0,'Graceful worker/Express shutdown');
   }
 });
