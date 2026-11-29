@@ -64,7 +64,7 @@ test('managed registration serializes with fencing and Auth revocation', {timeou
     }
     async function account() {
       const credentials = {email:randomUUID()+'@example.invalid',password:randomBytes(24).toString('hex')};
-      const {status,data} = await authPost('signup',credentials);
+      const {status,data} = await authPost('signup',{...credentials,data:{username:'registration integration'}});
       assert.equal(status,200);
       const sibling = await authPost('token?grant_type=password',credentials);
       assert.equal(sibling.status,200);

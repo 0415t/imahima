@@ -702,6 +702,25 @@
           "Do not expose custom timer duration or the new limit behavior until both the new API and database migration are updated and verified"
         ]
       }
+    },
+    {
+      "version": "20261211000000",
+      "name": "signup_display_name",
+      "file": "20261211000000_signup_display_name.sql",
+      "dependsOn": [
+        "20261210000000"
+      ],
+      "gitBlob": "e45c334d15fa4e0d082ac90ce7db18977fc1fde5",
+      "sourceSha256": "ae813dc208d2f4fd87ca1b5b80b5aed1ecffd8da4e64fc29aae6b5be100de42d",
+      "sharedHistorySha256": null,
+      "apply": {
+        "role": "postgres",
+        "transaction": "required",
+        "preconditions": [
+          "Pause signup traffic; deploy the name-capable client and drain old clients before applying; do not apply to shared DB without approval",
+          "Apply all prior ledger migrations; preserve Auth trigger owner, ACL, SECURITY DEFINER and empty search_path; resume signup only after verification"
+        ]
+      }
     }
   ]
 }

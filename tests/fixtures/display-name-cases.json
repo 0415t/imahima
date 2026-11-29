@@ -1,0 +1,242 @@
+[
+  [
+    "one",
+    "\u540d",
+    "\u540d"
+  ],
+  [
+    "empty",
+    "",
+    null
+  ],
+  [
+    "missing",
+    null,
+    null
+  ],
+  [
+    "number",
+    123,
+    null
+  ],
+  [
+    "boolean",
+    true,
+    null
+  ],
+  [
+    "array",
+    [],
+    null
+  ],
+  [
+    "object",
+    {},
+    null
+  ],
+  [
+    "space",
+    "   ",
+    null
+  ],
+  [
+    "wide space",
+    "\u3000\u3000",
+    null
+  ],
+  [
+    "trim",
+    "\u3000 \u592a\u90ce \u3000",
+    "\u592a\u90ce"
+  ],
+  [
+    "30",
+    "\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042",
+    "\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042"
+  ],
+  [
+    "31",
+    "\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042\u3042",
+    null
+  ],
+  [
+    "emoji30",
+    "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00",
+    "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00"
+  ],
+  [
+    "emoji31",
+    "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00",
+    null
+  ],
+  [
+    "japanese",
+    "\u5c71\u7530 \u592a\u90ce",
+    "\u5c71\u7530 \u592a\u90ce"
+  ],
+  [
+    "family",
+    "\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67",
+    "\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67"
+  ],
+  [
+    "variation",
+    "\u2764\ufe0f",
+    "\u2764\ufe0f"
+  ],
+  [
+    "keycap",
+    "1\ufe0f\u20e3",
+    "1\ufe0f\u20e3"
+  ],
+  [
+    "newline",
+    "\u592a\u90ce\n",
+    null
+  ],
+  [
+    "tab",
+    "\t\u592a\u90ce",
+    null
+  ],
+  [
+    "nul",
+    "a\u0000b",
+    null
+  ],
+  [
+    "bidi",
+    "a\u202eb",
+    null
+  ],
+  [
+    "zero width",
+    "a\u200bb",
+    null
+  ],
+  [
+    "invisible",
+    "\u200d",
+    null
+  ],
+  [
+    "selector",
+    "\ufe0f",
+    null
+  ],
+  [
+    "bom",
+    "\ufeff\u592a\u90ce",
+    null
+  ],
+  [
+    "tag",
+    "a\udb40\udc61b",
+    null
+  ],
+  [
+    "join end",
+    "a\u200d",
+    null
+  ],
+  [
+    "join space",
+    "a\u200d b",
+    null
+  ],
+  [
+    "hidden latin joiner",
+    "a\u200db",
+    null
+  ],
+  [
+    "latin selector",
+    "a\ufe0f",
+    null
+  ],
+  [
+    "format control",
+    "a\ud80d\udc30b",
+    null
+  ],
+  [
+    "nbsp only",
+    "\u00a0\u00a0",
+    null
+  ],
+  [
+    "nbsp trim",
+    "\u00a0\u540d\u00a0",
+    "\u540d"
+  ],
+  [
+    "ogham only",
+    "\u1680\u1680",
+    null
+  ],
+  [
+    "ogham trim",
+    "\u1680\u540d\u1680",
+    "\u540d"
+  ],
+  [
+    "en-space only",
+    "\u2002\u2002",
+    null
+  ],
+  [
+    "en-space trim",
+    "\u2002\u540d\u2002",
+    "\u540d"
+  ],
+  [
+    "figure-space only",
+    "\u2007\u2007",
+    null
+  ],
+  [
+    "figure-space trim",
+    "\u2007\u540d\u2007",
+    "\u540d"
+  ],
+  [
+    "narrow-nbsp only",
+    "\u202f\u202f",
+    null
+  ],
+  [
+    "narrow-nbsp trim",
+    "\u202f\u540d\u202f",
+    "\u540d"
+  ],
+  [
+    "medium-space only",
+    "\u205f\u205f",
+    null
+  ],
+  [
+    "medium-space trim",
+    "\u205f\u540d\u205f",
+    "\u540d"
+  ],
+  [
+    "combining japanese",
+    "\u304b\u3099",
+    "\u304b\u3099"
+  ],
+  [
+    "bidi isolate",
+    "a\u2066b\u2069",
+    null
+  ],
+  [
+    "c1 control",
+    "a\u0085b",
+    null
+  ],
+  [
+    "line separator",
+    "a\u2028b",
+    null
+  ]
+]

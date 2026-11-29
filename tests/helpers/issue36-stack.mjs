@@ -12,6 +12,7 @@ const images = {
   db: 'public.ecr.aws/supabase/postgres:17.11.0.011',
   auth: 'public.ecr.aws/supabase/gotrue:v2.197.0',
   rest: 'public.ecr.aws/supabase/postgrest:v16.5',
+  mail: 'public.ecr.aws/supabase/mailpit:v1.30.2',
 };
 export const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   /^(PATH|SYSTEMROOT|WINDIR|COMSPEC|TEMP|TMP|TMPDIR|PATHEXT|HOME|USERPROFILE|LOCALAPPDATA)$/i.test(key)));
@@ -27,7 +28,7 @@ export async function waitFor(check, label, signal, timeout = 15000, interval = 
   throw new Error(`Timed out: ${label}`);
 }
 
-export function createStack(signal, { allowSignup = false, migrationThrough, onMigration = () => {}, matchGatewayIssuer = false } = {}) {
+export function createStack(signal, { allowSignup = false, migrationThrough, onMigration = () => {}, matchGatewayIssuer = false, requireEmailConfirmation = false } = {}) {
   const label = 'imahima.issue36.run';
   const run = randomUUID();
   const networkName = 'imahima-issue36-' + run;
@@ -150,7 +151,7 @@ export function createStack(signal, { allowSignup = false, migrationThrough, onM
     return `${header}.${claims}.${createHmac('sha256',secret).update(`${header}.${claims}`).digest('base64url')}`;
   }
   function relay(url, {method='GET',headers={},body}={}) {
-    assert.ok(/^http:\/\/(auth:9999|rest:3000)\//.test(url));
+    assert.ok(/^http:\/\/(auth:9999|rest:3000|mail:8025)\//.test(url));
     const input = [
       'url = '+JSON.stringify(url), 'request = '+JSON.stringify(method),
       ...Object.entries(headers).map(([key,value])=>'header = '+JSON.stringify(`${key}: ${value}`)),
@@ -218,11 +219,24 @@ export function createStack(signal, { allowSignup = false, migrationThrough, onM
       await new Promise((resolve,reject)=>{gateway.once('error',reject);gateway.listen(0,'127.0.0.1',resolve);});
     }
     const authIssuer = matchGatewayIssuer ? `http://127.0.0.1:${gateway.address().port}/auth/v1` : 'http://127.0.0.1/auth/v1';
+    if (requireEmailConfirmation) {
+      const mail = create('mail', { MP_DATABASE: '/tmp/mailpit.db', MP_SMTP_BIND_ADDR: '0.0.0.0:1025', MP_UI_BIND_ADDR: '0.0.0.0:8025' });
+      docker(['start', mail]);
+      await waitFor(async () => {
+        const response = await relay('http://mail:8025/api/v1/messages').catch(() => null);
+        return response?.status === 200;
+      }, 'isolated SMTP capture', signal, 30000);
+    }
     const auth = create('auth',{
       GOTRUE_API_HOST:'0.0.0.0', GOTRUE_API_PORT:'9999', API_EXTERNAL_URL:authIssuer,
       GOTRUE_DB_DRIVER:'postgres', GOTRUE_DB_DATABASE_URL:`postgres://supabase_auth_admin:${authPassword}@db:5432/${database}?sslmode=disable`,
       GOTRUE_SITE_URL:'http://127.0.0.1', GOTRUE_DISABLE_SIGNUP:String(!allowSignup), GOTRUE_EXTERNAL_EMAIL_ENABLED:'true',
-      GOTRUE_MAILER_AUTOCONFIRM:'true', GOTRUE_JWT_SECRET:secret, GOTRUE_JWT_AUD:'authenticated',
+      GOTRUE_MAILER_AUTOCONFIRM:String(!requireEmailConfirmation),
+      ...(requireEmailConfirmation ? { GOTRUE_SMTP_HOST: 'mail', GOTRUE_SMTP_PORT: '1025',
+        GOTRUE_SMTP_ADMIN_EMAIL: 'noreply@example.invalid', GOTRUE_SMTP_SENDER_NAME: 'Isolated signup test',
+        // The owned gateway exposes Auth at /auth/v1; GoTrue otherwise defaults to /verify.
+        GOTRUE_MAILER_URLPATHS_CONFIRMATION: '/auth/v1/verify' } : {}),
+      GOTRUE_JWT_SECRET:secret, GOTRUE_JWT_AUD:'authenticated',
       GOTRUE_JWT_ADMIN_ROLES:'service_role', GOTRUE_JWT_DEFAULT_GROUP_NAME:'authenticated', GOTRUE_JWT_EXP:'3600',
       GOTRUE_JWT_ISSUER:authIssuer,
       GOTRUE_LOG_LEVEL:'warn',
@@ -296,7 +310,7 @@ export function createStack(signal, { allowSignup = false, migrationThrough, onM
       try {
         assert.match(id,/^[a-f0-9]{64}$/);
         const {Name}=inspect(id);
-        assert.ok(['db','auth','rest'].some(kind=>Name===`/${nameOf(kind)}`));
+        assert.ok(['db','auth','rest','mail'].some(kind=>Name===`/${nameOf(kind)}`));
         docker(['rm','-fv',id]);
       } catch { errors.push('owned container cleanup failed'); }
     }
@@ -310,5 +324,11 @@ export function createStack(signal, { allowSignup = false, migrationThrough, onM
     }
     assert.deepEqual(errors,[]);
   }
-  return {start,stop,query,verifyIdentity,openSqlSession,openPostgresRelay};
+  async function readMail(path = '/api/v1/messages') {
+    assert.ok(requireEmailConfirmation && /^\/api\/v1\/(messages|message\/[A-Za-z0-9-]+)$/.test(path));
+    const response = await relay('http://mail:8025' + path);
+    assert.equal(response.status, 200);
+    return JSON.parse(response.body);
+  }
+  return {start,stop,query,verifyIdentity,openSqlSession,openPostgresRelay,readMail};
 }

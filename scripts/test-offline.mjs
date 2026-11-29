@@ -4,6 +4,7 @@ import { dirname } from 'node:path';
 
 const files = [
   'tests/test-auth-classification.ts',
+  'tests/test-signup-display-name.ts',
   'tests/test-availability-display.ts',
   'tests/test-chat-message-notifications.ts',
   'tests/test-chat.ts',
@@ -28,7 +29,8 @@ const files = [
 ];
 
 const excluded = {
-  'tests/test-custom-free-timer-integration.mjs': ['Integration', 'Isolated Supabase 39-migration rebuild/upgrade and production HTTP timer APIs'],
+  'tests/test-signup-display-name-integration.mjs': ['Integration', 'Required CI: isolated real Auth/PostgREST and all ledger migrations; npm run test:signup'],
+  'tests/test-custom-free-timer-integration.mjs': ['Integration', 'Required signup CI: historical 39-migration rebuild/upgrade plus latest full-schema production HTTP timer regression'],
   'tests/test-chat-db-concurrency.mjs': ['DB', '隔離PostgreSQLの並行接続'],
   'tests/test-chat-db.ts': ['DB / Integration', '隔離PostgreSQLまたは実Auth・PostgREST'],
   'tests/test-chat-lock-timeout.mjs': ['DB', '隔離PostgreSQLのロック待ち'],
