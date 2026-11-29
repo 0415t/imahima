@@ -2,6 +2,8 @@
 
 ## Issue #54 表示名登録の追加検証（最新）
 
+### ローカル検証（コミット前の作業ツリー）
+
 `feat/signup-display-name` の追加レビュー後のローカル未コミット作業ツリーでは、Offlineは23ファイル・429件成功。
 既存のStatic/Offline/DBジョブを変更せず、`backend-signup` に全40本の再構築・39→40更新・実Auth/PostgREST・
 隔離SMTPによるメール確認必須構成を追加。`npm run test:signup` は101件成功。
@@ -11,7 +13,22 @@
 最終実行のfail/cancelled/skipped/todoは全て0。元のOffline22ファイルと元のタイマー63箇所のassertを保持。
 CIの`tee`による失敗隠蔽を修正前後で再現・検証し、`shell: bash`を明示して失敗を伝播させた。
 メール試験の初回は隔離環境の確認URL設定相違で失敗したが、修正後の対象限定・全件実行とも成功。
-GitHub Actionsは未実行。以下の412/64件やタイマー等の結果は過去の対象SHA/実装段階の記録として保持する。
+上記はローカル作業ツリーの結果であり、以下のGitHub Actionsの結果とは区別する。
+以下の412/64件やタイマー等の過去記録は、各対象SHA/実装段階の結果として保持する。
+
+### GitHub Actions（コミット済みリビジョン）
+
+対象コミット：`7b8aec83bced5c918b9ccfe2dcb878a8095bdb43`。
+[CI Pipeline #95](https://github.com/0415t/imahima/actions/runs/46235838448) は成功。
+
+| ジョブ | CI結果 |
+| --- | --- |
+| `backend-static` | 成功 |
+| `backend-offline` | 成功 |
+| `backend-db` | 成功 |
+| `backend-signup` | 成功 |
+
+このCI結果は上記SHAに対する記録であり、追加修正後のHEADへ成功を転記しない。
 仕様・適用順序・検証範囲・証跡・変更ファイルは [表示名登録](../signup-display-name.md) を参照。
 
 ## 判定と実行環境
