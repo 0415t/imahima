@@ -1,5 +1,13 @@
 # バックエンドテスト管理表
 
+## Issue #60 ログアウト残存統合検証
+
+最新main `488457b74a0e0e64f630fbd220efe1a13020c04d` を基準とする隔離ローカル検証は
+[専用記録](issue60-logout-integration.md)で管理する。
+署名付き初回鍵登録競合、歴史的ワーカー障害プロファイル、現行通常ログアウトを通す追加プロファイルを区別する。
+追加の入口は `IMAHIMA_CURRENT_LOGOUT_WORKER_FAULTS_ONLY=1 node --test tests/test-chat-push-integration.mjs`。
+この記録をGitHub ActionsやIssue #50の実機成功として扱わない。
+
 ## Issue #54 表示名登録の追加検証（最新）
 
 ### ローカル検証（コミット前の作業ツリー）
