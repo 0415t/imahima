@@ -1,6 +1,6 @@
 import { registerForPushNotificationsAsync, registerNotificationCategories } from '@/lib/push-notifications';
 import type { Session } from '@supabase/supabase-js';
-import * as Notifications from 'expo-notifications';
+import type * as Notifications from 'expo-notifications';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState, useSyncExternalStore } from 'react';
@@ -93,6 +93,9 @@ export default function RootLayout() {
 
   useEffect(() => {
     if (!userId || Platform.OS === 'web') return;
+    // Keep native listener installation synchronous; never load this API on web.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const Notifications: typeof import('expo-notifications') = require('expo-notifications');
     let isActive = true;
     const handledResponses = new Set<string>();
     const processResponse = async (response: Notifications.NotificationResponse) => {
@@ -131,7 +134,7 @@ export default function RootLayout() {
   }, [userId, identity, revision]);
 
   useEffect(() => {
-    if (!userId) {
+    if (!userId || Platform.OS === 'web') {
       return;
     }
 

@@ -6,6 +6,8 @@ import { Agent, request } from 'node:http';
 import { test } from 'node:test';
 import { createClient } from '@supabase/supabase-js';
 import { normalizeDisplayName } from '../lib/display-name.ts';
+import { createWebLogoutFlow } from '../lib/web-logout-flow.ts';
+import { jwtSessionId } from '../lib/session-identity.ts';
 import { loadSource } from './helpers/load-source.ts';
 import { createStack, waitFor } from './helpers/issue36-stack.mjs';
 import { loadMigrationLedger } from '../scripts/db/ledger.mjs';
@@ -33,7 +35,8 @@ function localFetch(cfg, agent, signal) {
             res.on('data', part => parts.push(part)); res.on('error', reject);
             res.on('end', () => {
                 if (res.statusCode >= 300 && res.statusCode < 400) return reject(new Error('Redirect refused'));
-                resolve(new Response(Buffer.concat(parts).toString('utf8'), { status: res.statusCode, headers: { 'content-type': 'application/json' } }));
+                resolve(new Response([204, 205, 304].includes(res.statusCode) ? null : Buffer.concat(parts).toString('utf8'),
+                    { status: res.statusCode, headers: { 'content-type': 'application/json' } }));
             });
         });
         req.on('error', reject); req.end(init?.body);
@@ -275,13 +278,29 @@ for (const upgrade of [false, true]) {
 test('email confirmation required: SMTP delivery, confirmation, login and profile persistence', { timeout: 180000 }, async t => {
     const stack = createStack(t.signal, { allowSignup: true, requireEmailConfirmation: true });
     const agent = new Agent({ proxyEnv: {} });
+    let client, restored, unsubscribe;
     try {
         const cfg = await stack.start();
-        const client = createClient(cfg.url, cfg.anon, { global: { fetch: localFetch(cfg, agent, t.signal) },
-            auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
+        const values = new Map();
+        const storage = { getItem: async key => values.get(key) ?? null,
+            setItem: async (key, value) => { values.set(key, value); }, removeItem: async key => { values.delete(key); } };
+        const request = localFetch(cfg, agent, t.signal);
+        let failLogout = false;
+        const web = loadSource('lib/supabase.web.ts', {
+            '@supabase/supabase-js': { createClient: (url, key, options) => createClient(url, key, {
+                ...options, global: { fetch: (input, init) => failLogout && new URL(input).pathname === '/auth/v1/logout'
+                    ? Promise.resolve(Response.json({ message: 'isolated logout failure' }, { status: 503 })) : request(input, init) },
+            }) },
+            './auth-storage': { __esModule: true, default: storage },
+        }, { process: { env: {} }, window: {} });
+        client = web.createSupabaseClient(cfg.url, cfg.anon);
+        const { logoutFlow } = loadSource('lib/logout.web.ts', {
+            './supabase': { supabase: client }, './web-logout-flow': { createWebLogoutFlow },
+        }, { window: {} });
+        unsubscribe = logoutFlow.subscribe(() => {});
         const auth = loadSource('lib/auth.ts', {
             './supabase': { supabase: client }, './display-name': { normalizeDisplayName },
-            './logout': { logoutFlow: { authenticate: operation => operation() } },
+            './logout': { logoutFlow },
         });
         const email = `${randomUUID()}@example.com`, password = 'Isolated-confirmation-password!';
         const result = await auth.signUpUser(email, password, '　確認 😀　');
@@ -309,13 +328,40 @@ test('email confirmation required: SMTP delivery, confirmation, login and profil
         const confirmed = await client.auth.verifyOtp({ type: 'signup', token_hash: tokenHash });
         assert.equal(confirmed.error, null); assert.equal(confirmed.data.user.id, id); assert.ok(confirmed.data.session);
         assert.equal(stack.query(`select email_confirmed_at is not null from auth.users where id=${literal(id)}`), 't');
+        assert.equal((await logoutFlow.signOut()).error, null);
         const login = await auth.signInUser(email, password);
         assert.equal(login.error, null); assert.equal(login.session.user.id, id);
         const profile = await client.from('profiles').select('username').eq('id', id).single();
         assert.equal(profile.error, null); assert.equal(profile.data.username, '確認 😀');
         assert.equal(stack.query(`select count(*) from public.profiles where id=${literal(id)}`), '1');
         assert.ok((await client.auth.verifyOtp({ type: 'signup', token_hash: tokenHash })).error, 'Confirmation token must be single-use');
+        await t.test('web SDK restores and refreshes its session; logout errors remain errors', async () => {
+            restored = web.createSupabaseClient(cfg.url, cfg.anon);
+            const persisted = await restored.auth.getSession();
+            assert.equal(persisted.error, null); assert.equal(persisted.data.session.user.id, id);
+            await logoutFlow.prepareSession(persisted.data.session);
+            restored.auth.dispose();
+            const key = [...values.keys()].find(key => key.endsWith('-auth-token'));
+            assert.ok(key);
+            const saved = JSON.parse(values.get(key));
+            saved.expires_at = Math.floor(Date.now() / 1000) - 1;
+            values.set(key, JSON.stringify(saved));
+            const refreshed = await client.auth.getSession();
+            assert.equal(refreshed.error, null);
+            assert.equal(jwtSessionId(refreshed.data.session.access_token), jwtSessionId(login.session.access_token));
+            assert.ok(refreshed.data.session.expires_at > Date.now() / 1000);
+            failLogout = true;
+            assert.ok((await logoutFlow.signOut()).error);
+            assert.equal(logoutFlow.isBlocked(), true);
+            // The real SDK clears the local session even when logout returns 503.
+            assert.equal((await client.auth.getSession()).data.session, null);
+            failLogout = false;
+            assert.equal((await logoutFlow.signOut()).error, null);
+            assert.equal(logoutFlow.isBlocked(), false);
+        });
     } finally {
+        unsubscribe?.();
+        client?.auth.dispose(); restored?.auth.dispose();
         agent.destroy();
         await stack.stop();
     }

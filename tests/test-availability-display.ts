@@ -262,7 +262,7 @@ for (const outcome of ['success', 'failure'] as const) {
 }
 
 
-function startupLayout(failure: 'throw' | 'error', initialEvent = false) {
+function startupLayout(failure: 'throw' | 'error', initialEvent = false, platform = 'android') {
   let authListener: ((event: string, session: null) => void) | undefined;
   let cursor = 0, reads = 0, failed = true, prepared = 0;
   const states: unknown[] = [], effects: { deps: unknown[]; cleanup?: () => void }[] = [];
@@ -287,10 +287,10 @@ function startupLayout(failure: 'throw' | 'error', initialEvent = false) {
   };
   const Stack = Object.assign('stack', { Protected: 'protected', Screen: 'screen' });
   const module = loadSource<{ default(): unknown }>('app/_layout.tsx', {
-    react, 'react-native': { ActivityIndicator: 'spinner', Button: 'button', Platform: { OS: 'android' },
+    react, 'react-native': { ActivityIndicator: 'spinner', Button: 'button', Platform: { OS: platform },
       StyleSheet: { create: (s: unknown) => s } },
-    'expo-notifications': { addNotificationResponseReceivedListener: () => ({ remove() {} }),
-      getLastNotificationResponseAsync: async () => null },
+    ...(platform === 'web' ? {} : { 'expo-notifications': { addNotificationResponseReceivedListener: () => ({ remove() {} }),
+      getLastNotificationResponseAsync: async () => null } }),
     'expo-router': { Stack }, 'expo-status-bar': { StatusBar: 'status' }, 'react-native-reanimated': {},
     '@react-navigation/native': { DarkTheme: {}, DefaultTheme: {}, ThemeProvider: 'theme' },
     '@/components/themed-text': { ThemedText: 'text' }, '@/components/themed-view': { ThemedView: 'view' },
@@ -357,6 +357,16 @@ it('an INITIAL_SESSION null fallback cannot hide an explicit Auth read error', a
   try {
     assert.match(await screen.render(), /\u30ed\u30b0\u30a4\u30f3/);
     assert.equal(screen.prepared, 0);
+    screen.retry();
+    assert.match(await screen.render(), /protected/);
+    assert.equal(screen.prepared, 1);
+  } finally { screen.close(); }
+});
+
+it('web root reaches an authenticated screen without loading native notification APIs', async () => {
+  const screen = startupLayout('error', false, 'web');
+  try {
+    await screen.render();
     screen.retry();
     assert.match(await screen.render(), /protected/);
     assert.equal(screen.prepared, 1);

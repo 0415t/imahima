@@ -15,6 +15,7 @@ const files = [
   'tests/test-groups.ts',
   'tests/test-issue36-process.mjs',
   'tests/test-logout.ts',
+  'tests/test-web-logout.ts',
   'tests/test-member-free-notifications.ts',
   'tests/test-member-free-review.mjs',
   'tests/test-member-free-transport.ts',
