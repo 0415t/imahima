@@ -86,14 +86,55 @@ for (const failure of ['retain', 'clear'] as const) {
 }
 
 test('failed logout retry never signs out a different session opened in another tab', async () => {
-    const f = fixture(); f.emit(session()); f.failLogout('retain');
-    await f.flow.signOut();
-    f.emit(session('bob', 'session-b'));
-    assert.ok((await f.flow.signOut()).error);
-    assert.equal(f.signOutCalls, 1);
-    assert.equal(f.flow.isBlocked(), false);
-    await f.flow.prepareSession(session('bob', 'session-b'));
+    const f = fixture();
+    const snapshots: (Error | null)[] = [];
+    const off = f.flow.subscribe(() => { snapshots.push(f.flow.getError()); });
+    try {
+        f.emit(session()); f.failLogout('retain');
+        await f.flow.signOut();
+        f.emit(session('bob', 'session-b'));
+        const result = await f.flow.signOut();
+        assert.ok(result.error);
+        assert.equal(f.flow.getError(), result.error);
+        assert.equal(snapshots.at(-1), result.error);
+        assert.equal(f.signOutCalls, 1);
+        assert.equal(f.flow.isBlocked(), false);
+        await f.flow.prepareSession(session('bob', 'session-b'));
+    } finally { off(); }
 });
+
+for (const scenario of [
+    { observed: true, switched: true },
+    { observed: false, switched: true },
+    { observed: true, switched: false },
+]) {
+    test(`initial logout read fails: observed=${scenario.observed}, switched=${scenario.switched}`, async () => {
+        const f = fixture();
+        const off = scenario.observed ? f.flow.subscribe(() => {}) : () => {};
+        try {
+            f.emit(session());
+            f.failRead(true);
+            assert.ok((await f.flow.signOut()).error);
+            assert.equal(f.signOutCalls, 0);
+            if (scenario.switched) f.emit(session('bob', 'session-b'));
+            f.failRead(false);
+            const result = await f.flow.signOut();
+            if (scenario.switched) {
+                assert.ok(result.error, 'retry must require reconfirmation before logging out the new session');
+                assert.equal(f.flow.getError(), result.error);
+                assert.equal(f.signOutCalls, 0);
+                assert.equal(f.flow.isBlocked(), false);
+                await f.flow.prepareSession(session('bob', 'session-b'));
+                // Once the caller reconfirms, a fresh logout must still work.
+                assert.equal((await f.flow.signOut()).error, null);
+            } else {
+                assert.equal(result.error, null, 'retry against the originally observed session must work');
+            }
+            assert.equal(f.signOutCalls, 1);
+            assert.equal(f.flow.getError(), null);
+        } finally { off(); }
+    });
+}
 
 test('storage read failures stay failures, then recover without a logout or native API', async () => {
     const f = fixture(); f.failRead(true);

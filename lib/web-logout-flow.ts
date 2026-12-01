@@ -83,17 +83,23 @@ export function createWebLogoutFlow(deps: Dependencies): ReturnType<typeof creat
     function signOut() {
         if (leaving) return leaving;
         if (authenticating) return Promise.resolve({ error: new Error('認証処理を実行中です。') });
+        const retrying = blocked;
+        // Preserve the last observed target before the session read can fail.
+        if (!retrying) logoutTarget = identity;
         blocked = true;
         error = null;
         changed();
         leaving = Promise.resolve().then(async () => {
             const current = await read();
             // A retry must never log out an account opened in another tab meanwhile.
-            if (logoutTarget !== undefined && current && sessionIdentity(current) !== logoutTarget) {
+            if (current && (logoutTarget === undefined ? retrying : sessionIdentity(current) !== logoutTarget)) {
+                error = new Error(logoutTarget === undefined
+                    ? 'ログアウト対象を確認できません。現在のセッションを確認してから、もう一度ログアウトしてください。'
+                    : 'ログアウト対象のセッションが変更されました。再確認してください。');
                 logoutTarget = undefined;
                 blocked = false;
                 changed();
-                return { error: new Error('ログアウト対象のセッションが変更されました。再確認してください。') };
+                return { error };
             }
             logoutTarget = sessionIdentity(current);
             await deps.signOut();
