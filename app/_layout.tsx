@@ -1,7 +1,7 @@
 import { registerForPushNotificationsAsync, registerNotificationCategories } from '@/lib/push-notifications';
 import type { Session } from '@supabase/supabase-js';
 import type * as Notifications from 'expo-notifications';
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+import { DarkTheme, DefaultTheme, Redirect, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Alert, Button, Platform, StyleSheet } from 'react-native';
@@ -10,6 +10,7 @@ import 'react-native-reanimated';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { useColorScheme } from '@/hooks/use-color-scheme';
+import { EntryAuthContext } from '@/lib/entry-auth';
 // バックグラウンドタスクの定義・登録のためモジュールスコープで読み込む
 import { handleFreeEndAction } from '@/lib/notification-task';
 import { logoutFlow } from '@/lib/logout';
@@ -38,6 +39,8 @@ export default function RootLayout() {
   const authorized = !supabase || (!blocked && !storageReadFailed && !authReadFailed
     && checkedSession?.identity === identity && (!session || (!authenticating && checkedSession.revision === revision)));
   const userId = authorized ? sessionUser : undefined;
+  const ready = !isLoading && authorized && !blocked;
+  const retryAuth = () => { setIsLoading(true); setStorageRetry(attempt => attempt + 1); };
 
   useEffect(() => {
     if (!hasSupabaseConfig || !supabase) {
@@ -50,7 +53,7 @@ export default function RootLayout() {
       if (!active) return;
       if (event !== 'INITIAL_SESSION') authRevision++;
       setSession(nextSession);
-      setIsLoading(false);
+      if (event !== 'INITIAL_SESSION') setIsLoading(false);
     });
     const started = authRevision;
     // INITIAL_SESSION is not guaranteed when the SDK's storage read rejects.
@@ -172,32 +175,66 @@ export default function RootLayout() {
     };
   }, [userId, identity, revision]);
 
+  const authGate = blocked && logoutError ? (
+    <ThemedView style={styles.loading}>
+      <ThemedText accessibilityRole="alert">ログアウトを完了できませんでした。</ThemedText>
+      <Button title="再試行" onPress={() => { void logoutFlow.signOut(); }} />
+    </ThemedView>
+  ) : (authReadFailed || storageReadFailed) && !blocked ? (
+    <ThemedView style={styles.loading}>
+      <ThemedText accessibilityRole="alert">ログイン状態を確認できませんでした。</ThemedText>
+      <Button title="再確認" onPress={retryAuth} />
+    </ThemedView>
+  ) : !ready ? (
+    <ThemedView style={styles.loading}>
+      <ActivityIndicator size="large" />
+    </ThemedView>
+  ) : null;
+  // Keep the web navigator mounted while auth settles. Gating its contents
+  // preserves deep links and avoids resetting pathname during initialization.
+  const isWeb = Platform.OS === 'web';
+
   return (
     <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-      {blocked && logoutError ? (
-        <ThemedView style={styles.loading}>
-          <ThemedText accessibilityRole="alert">ログアウトを完了できませんでした。</ThemedText>
-          <Button title="再試行" onPress={() => { void logoutFlow.signOut(); }} />
-        </ThemedView>
-      ) : (authReadFailed || storageReadFailed) && !blocked ? (
-        <ThemedView style={styles.loading}>
-          <ThemedText accessibilityRole="alert">ログイン状態を確認できませんでした。</ThemedText>
-          <Button title="再確認" onPress={() => { setIsLoading(true); setStorageRetry(attempt => attempt + 1); }} />
-        </ThemedView>
-      ) : isLoading || !authorized || blocked ? (
-        <ThemedView style={styles.loading}>
-          <ActivityIndicator size="large" />
-        </ThemedView>
-      ) : (
-        <Stack key={session ? `${sessionUser}:${sessionId ?? revision}` : 'signed-out'}>
-          <Stack.Protected guard={!session}>
-            <Stack.Screen name="sign-in" options={{ headerShown: false }} />
-          </Stack.Protected>
-          <Stack.Protected guard={Boolean(userId)}>
-            <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-            <Stack.Screen name="modal" options={{ presentation: 'modal', title: 'Modal' }} />
-          </Stack.Protected>
-        </Stack>
+      {Platform.OS !== 'web' && authGate ? authGate : (
+        <EntryAuthContext.Provider value={{
+          destination: ready && supabase ? (session ? '/(tabs)/home' : '/sign-in') : null,
+          message: blocked
+            ? logoutError ? 'ログアウトを完了できませんでした。' : 'ログアウト処理中です。'
+            : !supabase ? 'Supabaseの接続設定がありません。EXPO_PUBLIC_SUPABASE_URLとEXPO_PUBLIC_SUPABASE_ANON_KEYを設定してください。'
+            : !isLoading && (authReadFailed || storageReadFailed) ? 'ログイン状態を確認できませんでした。'
+            : !ready ? 'ログイン状態を確認中です。' : undefined,
+          retry: blocked && logoutError ? () => { void logoutFlow.signOut(); }
+            : !isLoading && !blocked && (authReadFailed || storageReadFailed) ? retryAuth : undefined,
+          retryHint: blocked && logoutError ? 'ログアウトを再試行します'
+            : !isLoading && !blocked && (authReadFailed || storageReadFailed) ? 'ログイン状態の確認を再試行します' : undefined,
+          protectedGate: authGate,
+          signedIn: Boolean(session),
+        }}>
+          <Stack
+            key={isWeb ? 'web' : session ? `${sessionUser}:${sessionId ?? revision}` : 'signed-out'}
+            initialRouteName={session ? '(tabs)' : 'sign-in'}
+            screenLayout={isWeb
+              ? ({ children, route }) => {
+                if (route.name === 'index' || route.name === '(tabs)') return <>{children}</>;
+                if (authGate) return authGate;
+                if (!session && route.name !== 'sign-in') return <Redirect href="/sign-in" />;
+                if (session && route.name === 'sign-in') return <Redirect href="/(tabs)/home" />;
+                return <>{children}</>;
+              }
+              : undefined}>
+            <Stack.Protected guard={isWeb || !session}>
+              <Stack.Screen name="sign-in" options={{ headerShown: false }} />
+            </Stack.Protected>
+            <Stack.Protected guard={isWeb || Boolean(userId)}>
+              <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+              <Stack.Screen name="modal" options={{ presentation: 'modal', title: 'Modal' }} />
+            </Stack.Protected>
+            <Stack.Protected guard={Platform.OS === 'web'}>
+              <Stack.Screen name="index" options={{ headerShown: false }} />
+            </Stack.Protected>
+          </Stack>
+        </EntryAuthContext.Provider>
       )}
       <StatusBar style="auto" />
     </ThemeProvider>
