@@ -38,10 +38,15 @@ const dataSql = `select jsonb_build_object(
 for (const scenario of ['fresh-39', 'upgrade-38-to-39', 'fresh-current']) {
   const migrations = scenario === 'fresh-current' ? loadMigrationLedger() : historicalMigrations;
   const latest = migrations.at(-1);
-  // Migration 40 intentionally changes only the Auth trigger body; its identity/security
-  // and every timer/notification function remain part of the original comparison.
+  // Current ledger: 40 changes Auth's body; 41 passes the verified actor in four chat
+  // bodies. Their identity/security and all timer/notification bodies still compare.
   const securitySql = scenario === 'fresh-current'
-    ? originalSecuritySql.replace("case when p.oid in (", "case when p.oid='public.handle_new_user()'::regprocedure or p.oid in (")
+    ? originalSecuritySql.replace("case when p.oid in (", `case when p.oid in (
+        'public.handle_new_user()'::regprocedure,
+        'public.chat_send_message(uuid,uuid,text,uuid)'::regprocedure,
+        'public.chat_delete_message(uuid,uuid,uuid)'::regprocedure,
+        'public.chat_list_messages(uuid,uuid,integer,jsonb)'::regprocedure,
+        'public.chat_list_message_events(uuid,uuid,text,integer,jsonb)'::regprocedure) or p.oid in (`)
     : originalSecuritySql;
   test(`custom timer: ${scenario}, real Auth/HTTP/DB`, { timeout: 420000 }, async t => {
     const report = { scenario, baseHead: execFileSync('git', ['rev-parse', 'HEAD'], { env: cleanEnv, encoding: 'utf8' }).trim(),

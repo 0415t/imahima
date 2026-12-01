@@ -721,6 +721,29 @@
           "Apply all prior ledger migrations; preserve Auth trigger owner, ACL, SECURITY DEFINER and empty search_path; resume signup only after verification"
         ]
       }
+    },
+    {
+      "version": "20261212000000",
+      "name": "restrict_profile_reads",
+      "file": "20261212000000_restrict_profile_reads.sql",
+      "dependsOn": [
+        "20261211000000",
+        "20261118000000",
+        "20261118000002",
+        "20261116000000"
+      ],
+      "gitBlob": "d6808f6d9c213b4c62938e25da6a3f87b304eda1",
+      "sourceSha256": "72b8137a89801230f76a3620afc3deab0689d5d2cdc95338ae3129c5962c1a3d",
+      "sharedHistorySha256": null,
+      "apply": {
+        "role": "postgres",
+        "transaction": "required",
+        "preconditions": [
+          "Apply all 40 prior ledger migrations; preserve backend grants and self-only profile updates",
+          "Do not apply to shared DB without separate approval; keep Push disabled",
+          "Verify chat clients accept sender null while retaining message bodies and history"
+        ]
+      }
     }
   ]
 }

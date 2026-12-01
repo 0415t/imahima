@@ -48,7 +48,7 @@ for (const upgrade of [false, true]) {
         const agent = new Agent({ proxyEnv: {} });
         try {
             const cfg = await stack.start();
-            assert.deepEqual(versions, loadMigrationLedger().slice(0, upgrade ? 39 : 40).map(m => m.version));
+            assert.deepEqual(versions, (upgrade ? loadMigrationLedger().slice(0, 39) : loadMigrationLedger()).map(m => m.version));
             const isolatedFetch = localFetch(cfg, agent, t.signal);
             const client = createClient(cfg.url, cfg.anon, { global: { fetch: isolatedFetch }, auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
             const auth = loadSource('lib/auth.ts', {
@@ -83,11 +83,30 @@ for (const upgrade of [false, true]) {
                 const migration = loadMigrationLedger().find(m => m.version === '20261211000000');
                 stack.query('begin; set local role postgres;\n' + transactionBody(migration.sql) + '\ncommit;');
                 versions.push(migration.version);
-                assert.deepEqual(versions, loadMigrationLedger().map(m => m.version));
+                assert.deepEqual(versions, loadMigrationLedger().slice(0, 40).map(m => m.version));
                 assert.equal(stack.query(security), beforeSecurity, 'Existing owners/ACL/RLS/function identity changed');
                 assert.equal(stack.query('select jsonb_agg(to_jsonb(p) order by id) from public.profiles p'), beforeData);
                 assert.equal((await client.auth.signInWithPassword({ email, password })).error, null);
                 assert.equal((await client.auth.signInWithPassword({ email: nullEmail, password })).error, null);
+                // Populate legacy users and chat BEFORE 41; compare stored data across the upgrade.
+                stack.query(`insert into public.users(username) values('Preserved legacy user');
+                    begin; set local role service_role;
+                    do $$ declare g jsonb; begin
+                      g:=public.group_mvp_execute('create',${literal(legacy.id)},'{"name":"Before privacy"}');
+                      perform public.chat_send_message(${literal(legacy.id)},(g#>>'{data,group,id}')::uuid,'Before privacy history',gen_random_uuid());
+                    end $$; commit;`);
+                const privacyData = `select jsonb_build_object(
+                    'profiles',(select jsonb_agg(to_jsonb(p) order by id) from public.profiles p),
+                    'users',(select jsonb_agg(to_jsonb(u) order by id) from public.users u),
+                    'messages',(select jsonb_agg(to_jsonb(m) order by id) from public.messages m),
+                    'events',(select jsonb_agg(to_jsonb(e) order by room_id,event_seq) from public.room_message_events e));`;
+                const beforePrivacy = stack.query(privacyData);
+                const privacy = loadMigrationLedger().find(m => m.version === '20261212000000');
+                stack.query('begin; set local role postgres;\n' + transactionBody(privacy.sql) + '\ncommit;');
+                versions.push(privacy.version);
+                assert.deepEqual(versions, loadMigrationLedger().map(m => m.version));
+                assert.equal(stack.query('select jsonb_agg(to_jsonb(p) order by id) from public.profiles p'), beforeData);
+                assert.equal(stack.query(privacyData), beforePrivacy, 'Migration 41 changed stored profile/users/chat data');
             }
             stack.query(`do $$ declare r record; actual text; begin
                 for r in select * from jsonb_to_recordset(${literal(JSON.stringify(parity))}::jsonb) as x(input text,expected text) loop
@@ -220,6 +239,31 @@ for (const upgrade of [false, true]) {
                 select public.chat_list_messages(${literal(other)},${literal(room)},50,null); commit;`));
             assert.equal(history.status, 200);
             assert.ok(Number(stack.query(`select count(*) from public.chat_message_notifications where message_id=${literal(sent.data.message.id)}`)) > 0);
+
+            await t.test('profile privacy: actual roles, membership changes and retained chat history', () => {
+                stack.query(readFileSync('supabase/tests/profile_read_permissions.test.sql', 'utf8'));
+            });
+            await t.test('profile privacy: real PostgREST denies anon and restricts authenticated reads', async () => {
+                const anonymous = createClient(cfg.url, cfg.anon, {
+                    global: { fetch: isolatedFetch }, auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+                });
+                for (const table of ['profiles', 'users']) {
+                    const denied = await anonymous.from(table).select('id');
+                    assert.equal(denied.error?.code, '42501');
+                }
+                // The last signup signed this client in as other, who shares owner's room.
+                const own = await client.from('profiles').select('id,username,is_free,free_until').eq('id', other).single();
+                assert.equal(own.error, null); assert.equal(own.data.id, other);
+                const peer = await client.from('profiles').select('id').eq('id', owner);
+                assert.equal(peer.error, null);
+                assert.equal(peer.data.length, 1);
+                assert.equal((await client.from('users').select('id')).error?.code, '42501');
+                assert.ok((await client.rpc('chat_list_messages', { p_actor: other, p_room_id: room })).error);
+                stack.query(`begin; set local role service_role;
+                    select public.group_mvp_execute('leave',${literal(owner)},jsonb_build_object('room_id',${literal(room)})); commit;`);
+                const afterLeave = await client.from('profiles').select('id,username,is_free,free_until').eq('id', owner);
+                assert.equal(afterLeave.error, null); assert.deepEqual(afterLeave.data, []);
+            });
 
         } finally {
             agent.destroy();

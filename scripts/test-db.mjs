@@ -37,6 +37,7 @@ const required = {
   'custom_free_timer.test.sql': 7,
 };
 const deferred = {
+  'profile_read_permissions.test.sql': 'Required backend-signup CI: full ledger, real roles and Auth; npm run test:signup',
   'extend_from_notification.test.sql': '通知からの延長RPCとAuth互換fixture',
   'free_end_notification_claims.test.sql': '終了前通知claimとAuth互換fixture',
   'group_timer_notifications.test.sql': '実タイマー・通知RPCと全migration',
