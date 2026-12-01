@@ -35,6 +35,8 @@ export default function HomeScreen() {
       isRequestPending = true;
       setNow(Date.now());
       if (!hasSupabaseConfig || !supabase) {
+        setUsers([]);
+        setOwnUserId(null);
         setErrorMessage(
           'Supabaseの設定がありません。.envにEXPO_PUBLIC_SUPABASE_URLとEXPO_PUBLIC_SUPABASE_ANON_KEYを設定してください。'
         );
@@ -62,6 +64,8 @@ export default function HomeScreen() {
         setIsLoading(false);
       } catch {
         if (isCurrent()) {
+          setUsers([]);
+          setOwnUserId(null);
           setErrorMessage('暇状態の取得に失敗しました。');
           setIsLoading(false);
         }

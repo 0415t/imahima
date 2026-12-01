@@ -213,7 +213,7 @@ sync_event_seqとして返す。削除済みも同じ順序位置に残し、bod
 ```json
 {"message":{"id":"<VERIFICATION_ID>","room_id":"<VERIFICATION_ID>","room_seq":"42","last_event_seq":"72","sender":{"id":"<VERIFICATION_ID>","username":"たろう"},"body":null,"created_at":"2026-11-13T03:00:00Z","deleted_at":"2026-11-13T03:01:00Z"},"already_deleted":false}
 ```
-二度目はalready_deleted=true。senderの実プロフィールが消えていればsender=nullとする。
+二度目はalready_deleted=true。senderの実プロフィールが消えている場合、または閲覧者が本人でも共通の有効なグループのメンバーでもない場合はsender=nullとする（migration 41）。退出によってプロフィールが非公開になっても、過去のチャット本文・履歴は保持する。
 削除済み文言は表示側がdeleted_atから決める。削除前の本文を応答に含めない。
 
 ### GET /groups/:roomId/message-events

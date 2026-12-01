@@ -99,7 +99,7 @@ it('discards a profile response arriving after logout begins, even before unmoun
   } finally { screen.unmount(); }
 });
 
-it('updates expired rows even after repeated fetch failures with unchanged error state', async () => {
+it('clears cached profiles after repeated fetch failures with unchanged error state', async () => {
   const screen = createScreen();
   try {
     screen.render();
@@ -116,7 +116,7 @@ it('updates expired rows even after repeated fetch failures with unchanged error
     await setImmediate();
     assert.equal(screen.dirty, true, 'a failed refresh must still schedule a render');
     const expired = screen.render();
-    assert.match(expired, /暇状態: .*OFF/);
+    assert.doesNotMatch(expired, /暇状態:|test|self/);
     assert.match(expired, /暇状態の取得に失敗しました/);
   } finally { screen.unmount(); }
 });
@@ -136,9 +136,13 @@ for (const outcome of ['success', 'failure'] as const) {
       pending.resolve(outcome === 'failure' ? { error: new Error('offline') } : {});
       await setImmediate();
       const completed = screen.render();
-      assert.match(completed, /暇状態: .*OFF/);
-      if (outcome === 'failure') assert.match(completed, /暇状態の取得に失敗しました/);
-      else assert.doesNotMatch(completed, /暇状態の取得に失敗しました/);
+      if (outcome === 'failure') {
+        assert.doesNotMatch(completed, /暇状態:|test|self/);
+        assert.match(completed, /暇状態の取得に失敗しました/);
+      } else {
+        assert.match(completed, /暇状態: .*OFF/);
+        assert.doesNotMatch(completed, /暇状態の取得に失敗しました/);
+      }
     } finally { screen.unmount(); }
   });
 }
