@@ -74,6 +74,7 @@ for (const timing of ['simultaneous', 'after-completion', 'timer-limit', 'timer-
         },
       },
       'expo-router': { Stack: { Protected: 'protected' } }, 'expo-status-bar': {}, react,
+      '@/lib/entry-auth': { EntryAuthContext: { Provider: 'entry-auth' } },
       'react-native': { Platform: { OS: 'ios' }, StyleSheet: { create: (value: unknown) => value },
         Alert: { alert(_title: string, message: string) {
           alerts.push(message);
@@ -131,11 +132,12 @@ it('keeps sign-in mounted and gates authenticated screens until preparation succ
       useState: () => [states[slot++], () => {}],
       useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
       useEffect() {},
-      createElement(type: unknown) { stackMounted ||= type === Stack; },
+      createElement(type: unknown) { stackMounted ||= type === Stack; return { type }; },
     };
     const root = loadSource<{ default(): void }>('app/_layout.tsx', {
       react, 'expo-router': { Stack }, 'expo-notifications': {}, 'expo-status-bar': {},
-      'react-native': { StyleSheet: { create: (value: unknown) => value } }, 'react-native-reanimated': {},
+      '@/lib/entry-auth': { EntryAuthContext: { Provider: 'entry-auth' } },
+      'react-native': { Platform: { OS: 'ios' }, StyleSheet: { create: (value: unknown) => value } }, 'react-native-reanimated': {},
       '@/lib/push-notifications': {}, '@/lib/supabase': { supabase: {} }, '@/lib/notification-task': {},
       '@/lib/session-identity': { jwtSessionId: () => 'test-session' },
       '@/lib/logout': { logoutFlow: { revision: () => 1, isBlocked: () => false,

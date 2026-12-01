@@ -1,5 +1,5 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { useCallback, useState } from 'react';
+import { useCallback, useState, useSyncExternalStore } from 'react';
 import { useFocusEffect } from 'expo-router';
 import { ActivityIndicator, AppState, Pressable, StyleSheet, View } from 'react-native';
 
@@ -22,6 +22,7 @@ export default function HomeScreen() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [ownUserId, setOwnUserId] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const authRevision = useSyncExternalStore(logoutFlow.subscribe, logoutFlow.revision, logoutFlow.revision);
 
   useFocusEffect(useCallback(() => {
     let isMounted = true;
@@ -30,7 +31,7 @@ export default function HomeScreen() {
 
     async function fetchUsers() {
       const currentRequest = ++requestId;
-      const revision = logoutFlow.revision();
+      const revision = authRevision;
       const isCurrent = () => isMounted && currentRequest === requestId && revision === logoutFlow.revision();
       isRequestPending = true;
       setNow(Date.now());
@@ -96,7 +97,7 @@ export default function HomeScreen() {
       subscription.remove();
       clearInterval(timer);
     };
-  }, []));
+  }, [authRevision]));
 
   return (
     <ThemedView lightColor="#ffffff" darkColor="#ffffff" style={styles.container}>

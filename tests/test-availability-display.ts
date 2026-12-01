@@ -13,7 +13,11 @@ function createScreen() {
   let refresh!: () => void;
   let changed!: () => void;
   let requests = 0;
+  let canUseSession = true;
   let cleanup: (() => void) | undefined;
+  let focusedEffect: (() => () => void) | undefined;
+  let callback: (() => () => void) | undefined;
+  let callbackDeps: unknown[] | undefined;
   const states: unknown[] = [];
   const user = { id: 'self', username: 'test', is_free: true, free_until: new Date(now + 60_000).toISOString() };
   type ProfileResult = { user: typeof user; error?: Error };
@@ -28,19 +32,28 @@ function createScreen() {
         states[index] = value;
       }];
     },
-    useCallback: (callback: unknown) => callback,
+    useCallback(next: () => () => void, deps: unknown[]) {
+      if (!callbackDeps || deps.some((value, index) => !Object.is(value, callbackDeps![index]))) {
+        callback = next;
+        callbackDeps = deps;
+      }
+      return callback;
+    },
+    useSyncExternalStore(_subscribe: unknown, snapshot: () => unknown) { return snapshot(); },
     createElement: (type: unknown, props: unknown, ...children: unknown[]) => ({ type, props, children }),
   };
-  const screen = loadSource<{ default(): unknown }>('app/(tabs)/index.tsx', {
+  const screen = loadSource<{ default(): unknown }>('app/(tabs)/home.tsx', {
     react,
     '@expo/vector-icons/MaterialIcons': {},
-    'expo-router': { useFocusEffect(effect: () => () => void) { if (!cleanup) cleanup = effect(); } },
+    'expo-router': { useFocusEffect(effect: () => () => void) {
+      if (focusedEffect !== effect) { cleanup?.(); focusedEffect = effect; cleanup = effect(); }
+    } },
     'react-native': { AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) },
       StyleSheet: { create: (styles: unknown) => styles }, View: 'view', Pressable: 'button' },
     '@/components/themed-text': { ThemedText: 'text' },
     '@/components/themed-view': { ThemedView: 'view' },
     '@/lib/availability-events': { subscribeAvailabilityChanged: (callback: () => void) => { changed = callback; return () => {}; } },
-    '@/lib/logout': { logoutFlow: { revision: () => revision, canUseSession: async () => revision === 0 } },
+    '@/lib/logout': { logoutFlow: { subscribe() {}, revision: () => revision, canUseSession: async () => canUseSession } },
     '@/lib/supabase': { hasSupabaseConfig: true, supabase: {
       auth: { async getSession() {
         requests += 1;
@@ -69,7 +82,8 @@ function createScreen() {
     advance: (milliseconds: number) => { now += milliseconds; },
     failAuth: () => { fail = true; },
     unmount: () => { cleanup?.(); },
-    beginLogout: () => { revision++; },
+    beginLogout: () => { canUseSession = false; revision++; },
+    finishAuthentication: () => { canUseSession = true; revision++; },
     get dirty() { return dirty; },
     get writes() { return writes; },
     deferProfiles() {
@@ -84,6 +98,26 @@ function createScreen() {
     },
   };
 }
+
+it('refreshes for a new authentication revision while an old profile request is pending', async () => {
+  const screen = createScreen();
+  const old = screen.deferProfiles();
+  try {
+    screen.render();
+    await setImmediate();
+    screen.beginLogout();
+    screen.finishAuthentication();
+    const current = screen.deferProfiles();
+    screen.render();
+    await setImmediate();
+    current.resolve({ username: 'new account' });
+    await setImmediate();
+    assert.match(screen.render(), /new account/);
+    old.resolve({ username: 'old account' });
+    await setImmediate();
+    assert.doesNotMatch(screen.render(), /old account/);
+  } finally { screen.unmount(); }
+});
 
 it('discards a profile response arriving after logout begins, even before unmount', async () => {
   const screen = createScreen();
@@ -262,9 +296,13 @@ for (const outcome of ['success', 'failure'] as const) {
 }
 
 
-function startupLayout(failure: 'throw' | 'error', initialEvent = false, platform = 'android') {
-  let authListener: ((event: string, session: null) => void) | undefined;
-  let cursor = 0, reads = 0, failed = true, prepared = 0;
+function startupLayout(failure: 'throw' | 'error', initialEvent = false, platform = 'android', signedIn = true,
+  options: { noConfig?: boolean; logoutError?: boolean; deferRead?: boolean } = {}) {
+  type TestSession = { user: { id: string }; access_token: string };
+  let authListener: ((event: string, session: TestSession | null) => void) | undefined;
+  let cursor = 0, reads = 0, failed = true, prepared = 0, logoutRetries = 0;
+  let resolveRead: (() => void) | undefined;
+  const pendingRead = options.deferRead ? new Promise<void>(resolve => { resolveRead = resolve; }) : undefined;
   const states: unknown[] = [], effects: { deps: unknown[]; cleanup?: () => void }[] = [];
   const pending: (() => void)[] = [];
   const react = {
@@ -291,17 +329,19 @@ function startupLayout(failure: 'throw' | 'error', initialEvent = false, platfor
       StyleSheet: { create: (s: unknown) => s } },
     ...(platform === 'web' ? {} : { 'expo-notifications': { addNotificationResponseReceivedListener: () => ({ remove() {} }),
       getLastNotificationResponseAsync: async () => null } }),
-    'expo-router': { Stack }, 'expo-status-bar': { StatusBar: 'status' }, 'react-native-reanimated': {},
+    'expo-router': { Stack, Redirect: 'redirect' }, 'expo-status-bar': { StatusBar: 'status' }, 'react-native-reanimated': {},
+    '@/lib/entry-auth': { EntryAuthContext: { Provider: 'entry-auth' } },
     '@react-navigation/native': { DarkTheme: {}, DefaultTheme: {}, ThemeProvider: 'theme' },
     '@/components/themed-text': { ThemedText: 'text' }, '@/components/themed-view': { ThemedView: 'view' },
     '@/hooks/use-color-scheme': { useColorScheme: () => 'light' },
     '@/lib/notification-task': { handleFreeEndAction: async () => null },
     '@/lib/session-identity': { jwtSessionId: () => 'session' },
     '@/lib/push-notifications': { registerNotificationCategories: async () => {}, registerForPushNotificationsAsync: async () => null },
-    '@/lib/logout': { logoutFlow: { subscribe() {}, isBlocked: () => false, getError: () => null,
+    '@/lib/logout': { logoutFlow: { subscribe() {}, isBlocked: () => Boolean(options.logoutError),
+      getError: () => options.logoutError ? Error('Logout failed') : null,
       revision: () => 0, isAuthenticating: () => false, sessionAvailability: async () => 'ready',
-      prepareSession: async () => { prepared++; }, signOut: () => assert.fail('Read errors must not sign out') } },
-    '@/lib/supabase': { hasSupabaseConfig: true, supabase: { auth: {
+      prepareSession: async () => { prepared++; }, signOut: () => { logoutRetries++; } } },
+    '@/lib/supabase': { hasSupabaseConfig: !options.noConfig, supabase: options.noConfig ? null : { auth: {
       onAuthStateChange: (callback: typeof authListener) => {
         authListener = callback;
         return { data: { subscription: { unsubscribe() {} } } };
@@ -309,8 +349,9 @@ function startupLayout(failure: 'throw' | 'error', initialEvent = false, platfor
       async getSession() {
         reads++;
         if (failed && initialEvent) authListener?.('INITIAL_SESSION', null);
+        if (pendingRead) await pendingRead;
         if (failed && failure === 'throw') throw Error('Auth storage unavailable');
-        return { data: { session: failed ? null : { user: { id: 'self' }, access_token: 'test' } },
+        return { data: { session: failed || !signedIn ? null : { user: { id: 'self' }, access_token: 'test' } },
           error: failed ? Error('Auth storage unavailable') : null };
       },
     } } },
@@ -329,8 +370,28 @@ function startupLayout(failure: 'throw' | 'error', initialEvent = false, platfor
     const entry = node as { type?: string; props?: { title: string; onPress(): void }; children?: unknown[] };
     return [...(entry.type === 'button' && entry.props ? [entry.props] : []), ...(entry.children ?? []).flatMap(buttons)];
   }
-  return { render, retry() { failed = false; buttons(tree).find(b => b.title === '\u518d\u78ba\u8a8d')!.onPress(); },
-    get reads() { return reads; }, get prepared() { return prepared; },
+  function entry(node: unknown): { destination: string | null; retry?: () => void; message?: string } | undefined {
+    if (!node || typeof node !== 'object') return;
+    const value = node as { type?: string; props?: { value: ReturnType<typeof entry> }; children?: unknown[] };
+    return value.type === 'entry-auth' ? value.props?.value : value.children?.map(entry).find(Boolean);
+  }
+  function layout(node: unknown): ((args: { children: string; route: { name: string } }) => unknown) | undefined {
+    if (!node || typeof node !== 'object') return;
+    const value = node as { props?: { screenLayout?: ReturnType<typeof layout> }; children?: unknown[] };
+    return value.props?.screenLayout ?? value.children?.map(layout).find(Boolean);
+  }
+  return { render,
+    initial() { cursor = 0; tree = module.default(); return JSON.stringify(tree); },
+    content(name: string) { return JSON.stringify(layout(tree)?.({ children: 'protected-content', route: { name } })); },
+    retry() {
+      failed = false;
+      const retry = buttons(tree).find(b => b.title === '\u518d\u78ba\u8a8d')?.onPress ?? entry(tree)?.retry;
+      assert.ok(retry); retry();
+    },
+    get entry() { return entry(tree); },
+    get reads() { return reads; }, get prepared() { return prepared; }, get logoutRetries() { return logoutRetries; },
+    resolveRead() { resolveRead?.(); },
+    signIn() { authListener?.('SIGNED_IN', { user: { id: 'self' }, access_token: 'test' }); },
     close() { effects.forEach(effect => effect?.cleanup?.()); } };
 }
 
@@ -351,6 +412,28 @@ for (const failure of ['throw', 'error'] as const) {
   });
 }
 
+it('web public entry reports missing configuration instead of silently disabling navigation', async () => {
+  const screen = startupLayout('error', false, 'web', false, { noConfig: true });
+  try {
+    await screen.render();
+    assert.equal(screen.entry?.destination, null);
+    assert.match(screen.entry?.message ?? '', /Supabase/);
+  } finally { screen.close(); }
+});
+
+it('web public entry exposes logout failure and its retry without entering protected screens', async () => {
+  const screen = startupLayout('error', false, 'web', true, { logoutError: true });
+  try {
+    await screen.render();
+    assert.match(screen.entry?.message ?? '', /ログアウト/);
+    assert.equal(screen.entry?.destination, null);
+    assert.ok(screen.entry?.retry);
+    screen.entry.retry();
+    assert.equal(screen.logoutRetries, 1);
+    assert.doesNotMatch(screen.content('modal'), /protected-content/);
+  } finally { screen.close(); }
+});
+
 
 it('an INITIAL_SESSION null fallback cannot hide an explicit Auth read error', async () => {
   const screen = startupLayout('error', true);
@@ -363,6 +446,40 @@ it('an INITIAL_SESSION null fallback cannot hide an explicit Auth read error', a
   } finally { screen.close(); }
 });
 
+for (const platform of ['web', 'android', 'ios']) {
+  it(`${platform} waits for the initial auth read after INITIAL_SESSION`, async () => {
+    const screen = startupLayout('error', true, platform, true, { deferRead: true });
+    try {
+      const tree = await screen.render();
+      if (platform === 'web') {
+        assert.equal(screen.entry?.destination, null);
+        assert.match(screen.content('modal'), /spinner/);
+        assert.match(screen.content('sign-in'), /spinner/);
+      } else {
+        assert.match(tree, /spinner/);
+        assert.doesNotMatch(tree, /protected/);
+      }
+      screen.resolveRead();
+      const failed = await screen.render();
+      if (platform === 'web') assert.match(screen.entry?.message ?? '', /ログイン状態を確認できませんでした/);
+      else assert.match(failed, /ログイン状態を確認できませんでした/);
+    } finally { screen.close(); }
+  });
+}
+
+it('a newer sign-in is not overwritten by an older failed initial read', async () => {
+  const screen = startupLayout('error', true, 'web', true, { deferRead: true });
+  try {
+    await screen.render();
+    screen.signIn();
+    await screen.render();
+    assert.equal(screen.entry?.destination, '/(tabs)/home');
+    screen.resolveRead();
+    await screen.render();
+    assert.equal(screen.entry?.destination, '/(tabs)/home');
+  } finally { screen.close(); }
+});
+
 it('web root reaches an authenticated screen without loading native notification APIs', async () => {
   const screen = startupLayout('error', false, 'web');
   try {
@@ -372,3 +489,113 @@ it('web root reaches an authenticated screen without loading native notification
     assert.equal(screen.prepared, 1);
   } finally { screen.close(); }
 });
+
+for (const failure of ['throw', 'error'] as const) {
+  it(`web public entry stays mounted on Auth ${failure}, then recovers its destination`, async () => {
+    const screen = startupLayout(failure, true, 'web');
+    try {
+      const tree = await screen.render();
+      assert.match(tree, /entry-auth/);
+      assert.doesNotMatch(tree, /spinner/);
+      assert.equal(screen.entry?.destination, null);
+      assert.equal(typeof screen.entry?.retry, 'function');
+      assert.match(screen.content('index'), /protected-content/);
+      assert.match(screen.content('(tabs)'), /protected-content/);
+      assert.match(screen.content('modal'), /ログイン状態を確認できませんでした/);
+      screen.retry();
+      await screen.render();
+      assert.equal(screen.entry?.destination, '/(tabs)/home');
+      assert.match(await screen.render(), /"initialRouteName":"\(tabs\)"/);
+      assert.match(screen.content('sign-in'), /"href":"\/\(tabs\)\/home"/);
+      assert.equal(screen.entry?.retry, undefined);
+    } finally { screen.close(); }
+  });
+}
+
+for (const platform of ['android', 'ios']) {
+  it(`${platform} root retains the existing blocking auth guard`, async () => {
+    const screen = startupLayout('error', false, platform);
+    try {
+      assert.doesNotMatch(await screen.render(), /entry-auth|protected/);
+      screen.retry();
+      const tree = await screen.render();
+      assert.match(tree, /protected/);
+      assert.match(tree, /"guard":false.*"name":"index"/);
+    } finally { screen.close(); }
+  });
+}
+
+it('web auth initialization keeps the navigator and public entry available while hiding protected contents', () => {
+  const screen = startupLayout('error', false, 'web');
+  try {
+    assert.match(screen.initial(), /entry-auth|protected/);
+    assert.equal(screen.entry?.destination, null);
+    assert.equal(screen.entry?.retry, undefined);
+    assert.match(screen.content('index'), /protected-content/);
+    assert.match(screen.content('(tabs)'), /protected-content/);
+    assert.match(screen.content('modal'), /spinner/);
+    assert.match(screen.content('sign-in'), /spinner/);
+  } finally { screen.close(); }
+});
+
+it('confirmed signed-out Web entry targets sign-in and uses it as the guarded-route fallback', async () => {
+  const screen = startupLayout('error', false, 'web', false);
+  try {
+    await screen.render(); screen.retry();
+    assert.match(await screen.render(), /"initialRouteName":"sign-in"/);
+    assert.equal(screen.entry?.destination, '/sign-in');
+    assert.match(screen.content('(tabs)'), /protected-content/);
+    assert.match(screen.content('modal'), /"href":"\/sign-in"/);
+    assert.doesNotMatch(screen.content('modal'), /protected-content/);
+    assert.equal(screen.prepared, 0);
+  } finally { screen.close(); }
+});
+
+for (const state of [
+  { protectedGate: 'checking', signedIn: false, expected: /checking/ },
+  { protectedGate: 'read-error', signedIn: false, expected: /read-error/ },
+  { protectedGate: null, signedIn: false, expected: /"href":"\/sign-in"/ },
+  { protectedGate: null, signedIn: true, expected: /protected-content/ },
+]) {
+  it(`web nested routes remain gated with ${state.expected}`, () => {
+    const react = { createElement: (type: unknown, props: unknown, ...children: unknown[]) => ({ type, props, children }) };
+    const tabs = loadSource<{ default(): { props: { screenLayout: (args: { children: string }) => unknown } } }>(
+      'app/(tabs)/_layout.tsx', {
+        'expo-router': { Stack: 'stack', Redirect: 'redirect' },
+        'react-native': { Platform: { OS: 'web' } },
+        '@/lib/entry-auth': { useEntryAuth: () => state },
+      }, { React: react });
+    const content = JSON.stringify(tabs.default().props.screenLayout({ children: 'protected-content' }));
+    assert.match(content, state.expected);
+    if (!state.signedIn) assert.doesNotMatch(content, /protected-content/);
+  });
+}
+
+for (const state of [
+  { destination: null },
+  { destination: '/sign-in' },
+  { destination: '/(tabs)/home' },
+  { destination: null, retry: true, message: 'ログアウトを完了できませんでした。' },
+] as const) {
+  it(`landing button handles ${JSON.stringify(state)} without guessing auth state`, () => {
+    const navigations: string[] = [];
+    let retries = 0;
+    const react = { createElement: (type: unknown, props: unknown, ...children: unknown[]) => ({ type, props, children }) };
+    const page = loadSource<{ default(): { children: { props: { disabled: boolean; onPress(): void } }[] } }>('app/index.tsx', {
+      'expo-router': { useRouter: () => ({ push: (href: string) => navigations.push(href) }) },
+      'react-native': { Pressable: 'button', StyleSheet: { create: (s: unknown) => s } },
+      '@/components/themed-text': { ThemedText: 'text' },
+      '@/components/themed-view': { ThemedView: 'view' },
+      '@/lib/entry-auth': { useEntryAuth: () => ({ destination: state.destination,
+        message: 'message' in state ? state.message : undefined,
+        retry: 'retry' in state ? () => { retries++; } : undefined }) },
+    }, { React: react });
+    const tree = page.default();
+    if ('message' in state) assert.match(JSON.stringify(tree), /ログアウトを完了できませんでした/);
+    const button = tree.children[2].props;
+    assert.equal(button.disabled, state.destination === null && !('retry' in state));
+    button.onPress();
+    assert.deepEqual(navigations, state.destination ? [state.destination] : []);
+    assert.equal(retries, 'retry' in state ? 1 : 0);
+  });
+}

@@ -25,6 +25,10 @@ In the output, you'll find options to open the app in a
 
 You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
 
+## Web entry and home route
+
+On web, `/` is the public introduction page. Its button opens `/home` for a signed-in user or `/sign-in` otherwise; direct access to app screens also requires authentication. The home screen previously used `/`, so update bookmarks and external links to `/home`. Native launches continue to use the authentication guard rather than the web introduction page.
+
 ## Push token registration
 
 After a user signs in, the app requests notification permission on a physical device, obtains an Expo Push Token, and saves it to Supabase's `user_device_tokens` table. iOS tokens are recorded with `platform = 'ios'`.
