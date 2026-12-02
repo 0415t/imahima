@@ -158,7 +158,7 @@ test('Real Supabase and Express notification workers to mocked Expo', {timeout:4
       server.url=`http://127.0.0.1:${bound.port}`;
       assert.ok(!localOrigins.has(server.url),'Expected a distinct listener');
       localOrigins.add(server.url);
-      assert.equal((await request(server.url,'/health')).status,200);
+      assert.equal((await request(server.url,'/api/health')).status,200);
       if(worker) await waitFor(()=>sawWorker,'chat worker startup',signal);
       else assert.equal(sawWorker,false);
       return server;
@@ -175,18 +175,18 @@ test('Real Supabase and Express notification workers to mocked Expo', {timeout:4
     stack.verifyIdentity();
     const api=await startServer(false);
     const call=(actor,path,options={})=>request(api.url,path,{...options,jwt:auth[actor].jwt});
-    const setFree=(actor,is_free)=>call(actor,'/profiles/me/is-free',
+    const setFree=(actor,is_free)=>call(actor,'/api/profiles/me/is-free',
       {method:'PUT',body:is_free?{is_free,duration_minutes:30}:{is_free},status:200});
     async function room(owner, label) {
-      const {data}=await call(owner,'/groups',{method:'POST',body:{name:label},status:201});
+      const {data}=await call(owner,'/api/groups',{method:'POST',body:{name:label},status:201});
       assert.ok(data.group.id && data.invite_code);
       return {id:data.group.id,code:data.invite_code};
     }
-    const join=(actor,group)=>call(actor,'/groups/join',{method:'POST',body:{invite_code:group.code},status:201});
-    const leave=(actor,group)=>call(actor,`/groups/${group.id}/members/me`,{method:'DELETE',status:204});
-    const send=(group,body,clientId=randomUUID(),status=201,actor='sender')=>call(actor,`/groups/${group.id}/messages`,
+    const join=(actor,group)=>call(actor,'/api/groups/join',{method:'POST',body:{invite_code:group.code},status:201});
+    const leave=(actor,group)=>call(actor,`/api/groups/${group.id}/members/me`,{method:'DELETE',status:204});
+    const send=(group,body,clientId=randomUUID(),status=201,actor='sender')=>call(actor,`/api/groups/${group.id}/messages`,
       {method:'POST',body:{body,client_message_id:clientId},status});
-    const remove=(group,id)=>call('sender',`/groups/${group.id}/messages/${id}`,{method:'DELETE',status:200});
+    const remove=(group,id)=>call('sender',`/api/groups/${group.id}/messages/${id}`,{method:'DELETE',status:200});
     const rows=()=>JSON.parse(stack.query(`SELECT coalesce(jsonb_agg(to_jsonb(n) ORDER BY n.id),'[]')
       FROM public.chat_message_notifications n;`));
     const forMessage=id=>rows().filter(row=>row.message_id===id);
@@ -237,7 +237,7 @@ test('Real Supabase and Express notification workers to mocked Expo', {timeout:4
     await runCase('5: extension retains the same ON period',async()=>{
       const id=expectGood(await send(audience,'extended period'),'eligible');
       const period=forMessage(id)[0].recipient_period_id;
-      await call('eligible','/profiles/me/is-free/extend',{method:'POST',status:200});
+      await call('eligible','/api/profiles/me/is-free/extend',{method:'POST',status:200});
       assert.equal(clockField('eligible','free_period_id'),period);
     });
     await runCase('6: prepare deleted and expired notices and a final-validation race',async()=>{

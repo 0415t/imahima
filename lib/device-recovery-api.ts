@@ -4,6 +4,7 @@ import type { DeviceProofRequest, LogoutRecoveryProofRequest } from '../modules/
 import type { LogoutSession } from './logout-flow';
 import type { ManagedDeviceApi } from './managed-logout';
 import { jwtSessionId } from './session-identity';
+import { normalizeApiBase } from './api-base';
 
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 const uuidPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -36,7 +37,7 @@ export function createDeviceRecoveryApi(apiUrl: string | undefined, supabaseUrl:
     const issuer = () => new URL('/auth/v1', supabaseUrl).href;
     let enrolled: string | undefined;
     function endpoint(hasBearer: boolean) {
-        const base = new URL(apiUrl ?? '');
+        const base = new URL(normalizeApiBase(apiUrl) ?? '');
         const localDevelopmentHttp = base.protocol === 'http:' && !hasBearer && __DEV__
             && ['localhost', '127.0.0.1', '10.0.2.2'].includes(base.hostname);
         if (base.protocol !== 'https:' && !localDevelopmentHttp) {
@@ -49,7 +50,7 @@ export function createDeviceRecoveryApi(apiUrl: string | undefined, supabaseUrl:
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 12_000);
         try {
-            const response = await fetch(new URL('/device-recovery/' + action, base).href, {
+            const response = await fetch(new URL(base.href + '/device-recovery/' + action).href, {
                 method: 'POST', headers: { 'content-type': 'application/json',
                     ...(accessToken ? { authorization: 'Bearer ' + accessToken } : {}) },
                 body: JSON.stringify(body), signal: controller.signal, redirect: 'error',
@@ -62,7 +63,7 @@ export function createDeviceRecoveryApi(apiUrl: string | undefined, supabaseUrl:
     }
 
     async function serverIssuedAt() {
-        const url = new URL('/health', endpoint(false));
+        const url = new URL(endpoint(false).href + '/health');
         // A fresh URL and no-store on both sides prevent reusing cached clock samples.
         url.searchParams.set('clockNonce', randomNonce());
         const controller = new AbortController();

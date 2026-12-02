@@ -2,6 +2,7 @@ import express, { type ErrorRequestHandler, type Router } from 'express';
 import { groupRouter, type GroupDependencies } from './groups';
 import { chatRouter, isChatPath, type ChatDependencies } from './chat';
 import { requestDeadline } from './timeouts';
+import { webStatic } from './web';
 
 export type AvailabilityDependencies = {
   getUserId: (accessToken: string) => Promise<{ userId: string | null; error: unknown | null }>;
@@ -30,9 +31,14 @@ export function createApp(
   chat?: ChatDependencies,
   requestTimeoutMs?: number,
   deviceVerifier?: Router,
-  logoutRecovery?: Router
+  logoutRecovery?: Router,
+  options: { webRoot?: string } = {}
 ) {
-  const app = express();
+  // All API routes live on this router, which is mounted at /api. Inside it, req.path
+  // has no /api prefix, so the /groups path checks below keep matching.
+  const root = express();
+  root.disable('x-powered-by');
+  const app = express.Router();
 
   app.use(requestDeadline(requestTimeoutMs));
   app.use('/device-recovery/recovery', logoutRecovery ?? ((_request, response) => {
@@ -299,5 +305,10 @@ export function createApp(
     });
   };
   app.use(groupParseError);
-  return app;
+  root.use('/api', app);
+  root.use('/api', (_request, response) => {
+    response.set('Cache-Control', 'no-store').status(404).json({ error: 'Not found' });
+  });
+  if (options.webRoot) root.use(webStatic(options.webRoot));
+  return root;
 }

@@ -50,8 +50,8 @@ async function makeRoom(label, members = [], managed = true) {
   return id;
 }
 async function state(id) { return (await db.query('select mvp_managed,mvp_archived_at is not null as archived,(select count(*)::int from public.room_members where room_id=$1) as members from public.rooms where id=$1', [id])).rows[0]; }
-const leave = (label, id) => api(label, `/groups/${id}/members/me`, 'DELETE');
-const send = (label, id, client = randomUUID()) => api(label, `/groups/${id}/messages`, 'POST', { body: 'archive regression', client_message_id: client });
+const leave = (label, id) => api(label, `/api/groups/${id}/members/me`, 'DELETE');
+const send = (label, id, client = randomUUID()) => api(label, `/api/groups/${id}/messages`, 'POST', { body: 'archive regression', client_message_id: client });
 async function remove(label) {
   const entry = entries.get(label); assert.ok(entry && !oldUsers.includes(entry.id));
   const user = await admin.auth.admin.getUserById(entry.id); assert.equal(user.error, null); assert.equal(user.data.user.user_metadata.username, `${run}-${label}`);
@@ -114,7 +114,7 @@ async function main() {
     assert.equal((await state(id)).archived, false); assert.equal((await leave('B', id)).status, 204);
     assert.deepEqual(await state(id), { mvp_managed: true, archived: true, members: 0 });
     assert.equal((await rpc('join', 'C', { invite_code: roomCodes.get(id) })).status, 400);
-    assert.equal((await api('B', `/groups/${id}/messages`)).status, 404); assert.equal((await api('B', `/groups/${id}/message-events`)).status, 404);
+    assert.equal((await api('B', `/api/groups/${id}/messages`)).status, 404); assert.equal((await api('B', `/api/groups/${id}/message-events`)).status, 404);
   });
   await test('last member Auth hard delete alone archives room', async () => {
     const id = await makeRoom('D'); await remove('D'); assert.deepEqual(await state(id), { mvp_managed: true, archived: true, members: 0 });
@@ -185,7 +185,7 @@ async function main() {
   await test('leave blocks pending send and archived room denies API/delta/old code', async () => {
     const id = await makeRoom('B'); await holdGroup('leave', 'B', { room_id: id });
     const pending = send('B', id); await waitBlocked(); await blocker.query('commit'); assert.equal((await pending).status, 404);
-    assert.equal((await api('B', `/groups/${id}/messages`)).status, 404); assert.equal((await api('B', `/groups/${id}/message-events`)).status, 404);
+    assert.equal((await api('B', `/api/groups/${id}/messages`)).status, 404); assert.equal((await api('B', `/api/groups/${id}/message-events`)).status, 404);
   });
   await test('Realtime RLS denies post-archive probe while active room control receives', async () => {
     const archived = await makeRoom('B'), active = await makeRoom('B');

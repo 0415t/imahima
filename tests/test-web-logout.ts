@@ -169,6 +169,7 @@ test('web SDK config keeps URL session detection disabled and enables refresh on
         const module = loadSource<{ createSupabaseClient(url: string, key: string): unknown }>('lib/supabase.web.ts', {
             '@supabase/supabase-js': { createClient(_url: string, _key: string, options: { auth: unknown }) { return options.auth; } },
             './auth-storage': { __esModule: true, default: storage },
+            './auth-url': { scrubAuthCredentialsFromUrl() {} },
         }, { process: { env: {} }, ...(browser ? { window: {} } : {}) });
         assert.deepEqual(JSON.parse(JSON.stringify(module.createSupabaseClient('https://example.invalid', 'public'))), {
             autoRefreshToken: browser, persistSession: true, detectSessionInUrl: false, storage: {},

@@ -103,7 +103,11 @@ Copy-Item server/.env.example server/.env
 npm run server
 ```
 
-Health check: `http://localhost:3000/health`
+Health check: `http://localhost:3000/api/health`
+
+> **All routes are served under `/api`** (e.g. `/api/groups`, `/api/profiles/me/is-free`,
+> `/api/device-recovery/...`). Paths written without the prefix elsewhere in this document are relative to `/api`;
+> the old unprefixed paths were removed. See [docs/deployment.md](../docs/deployment.md).
 
 `SUPABASE_SERVICE_ROLE_KEY` must only be used by this server. Never put it in the Expo app or commit it to Git.
 
@@ -116,7 +120,7 @@ Copy-Item server/.env.example server/.env
 docker compose up --build --renew-anon-volumes
 ```
 
-The API listens on `http://localhost:3000`. Check `http://localhost:3000/health`. Compose passes `server/.env` to the container at runtime; the Docker build excludes local env files. Changes under `server/` restart the development server automatically.
+The API listens on `http://localhost:3000`. Check `http://localhost:3000/api/health`. Compose passes `server/.env` to the container at runtime; the Docker build excludes local env files. Changes under `server/` restart the development server automatically.
 
 The API container uses Node.js 22 to meet the Node.js engine requirement of the resolved Supabase client dependency.
 

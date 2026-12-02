@@ -96,7 +96,7 @@ async function runExtendIntegrationTest() {
   try {
     // 4. 30分間ONにする
     console.log('\n⏱️  30分間ONに設定中...');
-    const onRes = await fetch(`${API_BASE}/profiles/me/is-free`, {
+    const onRes = await fetch(`${API_BASE}/api/profiles/me/is-free`, {
       method: 'PUT',
       headers,
       body: JSON.stringify({ is_free: true, duration_minutes: 30 }),
@@ -118,7 +118,7 @@ async function runExtendIntegrationTest() {
 
     // 5. 30分延長
     console.log('\n➕ 30分延長を実行中...');
-    const extendRes = await fetch(`${API_BASE}/profiles/me/is-free/extend`, {
+    const extendRes = await fetch(`${API_BASE}/api/profiles/me/is-free/extend`, {
       method: 'POST',
       headers,
     });
@@ -152,7 +152,7 @@ async function runExtendIntegrationTest() {
 
     // 7. OFF状態での延長が409になることを確認
     console.log('\n🚫 OFF状態での延長テスト...');
-    const offRes = await fetch(`${API_BASE}/profiles/me/is-free`, {
+    const offRes = await fetch(`${API_BASE}/api/profiles/me/is-free`, {
       method: 'PUT',
       headers,
       body: JSON.stringify({ is_free: false }),
@@ -162,7 +162,7 @@ async function runExtendIntegrationTest() {
       throw new Error(`OFF設定失敗: HTTP ${offRes.status}`);
     }
 
-    const offExtendRes = await fetch(`${API_BASE}/profiles/me/is-free/extend`, {
+    const offExtendRes = await fetch(`${API_BASE}/api/profiles/me/is-free/extend`, {
       method: 'POST',
       headers,
     });
@@ -180,7 +180,7 @@ async function runExtendIntegrationTest() {
     console.log('\n🧹 クリーンアップ中...');
 
     try {
-      const cleanupRes = await fetch(`${API_BASE}/profiles/me/is-free`, {
+      const cleanupRes = await fetch(`${API_BASE}/api/profiles/me/is-free`, {
         method: 'PUT',
         headers,
         body: JSON.stringify({ is_free: false }),

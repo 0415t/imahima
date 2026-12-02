@@ -165,9 +165,9 @@ try{
       const trial={round,lifecycle:'new-room-new-subscription',delay_ms:condition.delay,wait_option:condition.wait,started_at:now()};report.trials.push(trial);let a,b;
       try{
         const creator=index++%2?'B':'A',other=creator==='A'?'B':'A';
-        const made=await groupRequest(creator,'/groups',{name:`Realtime fresh-filter ${run} ${round} ${condition.delay} ${condition.wait}`});assert.equal(made.status,201);
+        const made=await groupRequest(creator,'/api/groups',{name:`Realtime fresh-filter ${run} ${round} ${condition.delay} ${condition.wait}`});assert.equal(made.status,201);
         room=made.data.group.id;trial.room_id=room;report.new_rooms.push(room);save();
-        assert.equal((await groupRequest(other,'/groups/join',{invite_code:made.data.invite_code})).status,201);
+        assert.equal((await groupRequest(other,'/api/groups/join',{invite_code:made.data.invite_code})).status,201);
         trial.registrations_before=await registrationSnapshot();a=await pair('A',`fresh-${round}-${condition.wait}-${condition.delay}-A`,condition.wait);b=await pair('B',`fresh-${round}-${condition.wait}-${condition.delay}-B`,condition.wait);
         trial.targets=[...a.entries,...b.entries].map(e=>e.info.label);trial.all_subscribed_at=now();await sleep(condition.delay);
         const event=await send(creator,'fresh-room-created');trial.created=await observations(event,[...a.entries,...b.entries],positiveControls);

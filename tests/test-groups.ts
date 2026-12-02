@@ -49,7 +49,7 @@ describe('Group API authorization and contracts', () => {
     }));
     server.listen(0, '127.0.0.1'); await once(server, 'listening');
     const address = server.address(); assert.ok(address && typeof address !== 'string');
-    base = `http://127.0.0.1:${address.port}/groups`;
+    base = `http://127.0.0.1:${address.port}/api/groups`;
   });
   afterEach(async () => { server.close(); await once(server, 'close'); });
   const request = (path: string, method = 'GET', body?: unknown) => fetch(base + path, {
@@ -139,11 +139,11 @@ describe('Group API authorization and contracts', () => {
 
   it('serves group, timer, notification and all four chat routes in the same app', async () => {
     assert.equal((await request('')).status, 200);
-    const root = base.replace(/\/groups$/, '');
+    const root = base.replace(/\/api\/groups$/, '');
     for (const [path, method, body] of [
-      ['/profiles/me/is-free', 'PUT', { is_free: true, duration_minutes: 30 }],
-      ['/profiles/me/is-free/extend', 'POST', {}],
-      ['/profiles/me/is-free/extend-from-notification', 'POST', { claim_id: '12345678-1234-4234-8234-123456789abc' }],
+      ['/api/profiles/me/is-free', 'PUT', { is_free: true, duration_minutes: 30 }],
+      ['/api/profiles/me/is-free/extend', 'POST', {}],
+      ['/api/profiles/me/is-free/extend-from-notification', 'POST', { claim_id: '12345678-1234-4234-8234-123456789abc' }],
     ] as const) {
       const response = await fetch(root + path, {
         method, headers: { Authorization: 'Bearer test-token', 'Content-Type': 'application/json' },
@@ -153,7 +153,7 @@ describe('Group API authorization and contracts', () => {
       const data = await response.json();
       assert.equal(data.is_free, true);
     }
-    assert.equal((await fetch(root + '/notifications/test', { method: 'POST',
+    assert.equal((await fetch(root + '/api/notifications/test', { method: 'POST',
       headers: { Authorization: 'Bearer test-token' } })).status, 404);
     assert.deepEqual(calls.map(call => call.operation), ['list']);
     const clientId = '22222222-2222-4222-8222-222222222222';

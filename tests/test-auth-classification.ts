@@ -45,11 +45,11 @@ for (const [label, error, status] of cases) {
       server.listen(0, '127.0.0.1'); await once(server, 'listening');
       const address = server.address(); assert.ok(address && typeof address !== 'string');
       const routes = [
-        ['POST', `/groups/${room}/messages`], ['GET', `/groups/${room}/messages`],
-        ['DELETE', `/groups/${room}/messages/${message}`], ['GET', `/groups/${room}/message-events`],
-        ['POST', '/groups'], ['GET', '/groups'], ['POST', '/groups/join'],
-        ['GET', `/groups/${room}/members`], ['GET', `/groups/${room}/invite-code`],
-        ['DELETE', `/groups/${room}/members/me`],
+        ['POST', `/api/groups/${room}/messages`], ['GET', `/api/groups/${room}/messages`],
+        ['DELETE', `/api/groups/${room}/messages/${message}`], ['GET', `/api/groups/${room}/message-events`],
+        ['POST', '/api/groups'], ['GET', '/api/groups'], ['POST', '/api/groups/join'],
+        ['GET', `/api/groups/${room}/members`], ['GET', `/api/groups/${room}/invite-code`],
+        ['DELETE', `/api/groups/${room}/members/me`],
       ];
       try {
         for (const [method, path] of routes) {

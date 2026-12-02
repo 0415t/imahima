@@ -62,7 +62,7 @@ test('dedicated local Auth and availability API integration', { timeout: 60000 }
 
     const initial = await snapshot();
     for (const invalid of ['', 'invalid-test-token']) {
-      const response = await fetch(`${config.api}/profiles/me/is-free`, {
+      const response = await fetch(`${config.api}/api/profiles/me/is-free`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json', ...(invalid ? { Authorization: `Bearer ${invalid}` } : {}) },
         body: JSON.stringify({ is_free: true, duration_minutes: 30 }), signal: AbortSignal.timeout(10000),
       });
@@ -73,7 +73,7 @@ test('dedicated local Auth and availability API integration', { timeout: 60000 }
     report.checks.push('missing/invalid Bearer: 401 and no DB mutation');
 
     for (const name of ['B', 'A']) {
-      const result = await request(config.api, '/profiles/me/is-free', 'PUT', {
+      const result = await request(config.api, '/api/profiles/me/is-free', 'PUT', {
         is_free: true, duration_minutes: 30,
         // The route must always derive the actor from Auth, ignoring supplied identity.
         user_id: name === 'A' ? report.users.B : report.users.A,
@@ -97,7 +97,7 @@ test('dedicated local Auth and availability API integration', { timeout: 60000 }
     assert.equal(notification.recipient_period_id, afterOn.profiles.find((row) => row.id === report.users.B).free_period_id);
     assert.equal(notification.status, 'pending'); assert.equal(notification.attempts, 0);
     assert.equal(notification.lease_token, null); assert.equal(notification.accepted_count, 0);
-    const repeated = await request(config.api, '/profiles/me/is-free', 'PUT', { is_free: true, duration_minutes: 60 }, sessions.A);
+    const repeated = await request(config.api, '/api/profiles/me/is-free', 'PUT', { is_free: true, duration_minutes: 60 }, sessions.A);
     report.responses.AReOn = repeated; assert.equal(repeated.status, 200);
     const afterRepeat = await snapshot();
     assert.deepEqual(afterRepeat.events, afterOn.events);

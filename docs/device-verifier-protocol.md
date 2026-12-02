@@ -75,6 +75,7 @@ Previously recorded #31/#39-41 and review #50-53 remain unresolved. Production P
 
 # Device verifier API v1
 
+(All paths in this document are relative to the `/api` prefix, e.g. `/api/device-recovery/...` and `/api/health`.)
 Express mounts `POST /device-recovery/:action` when
 `DEVICE_VERIFIER_DATABASE_URL` is configured. Each request uses JSON
 (at most 4 KiB, without compression) and a Supabase Auth bearer token for the

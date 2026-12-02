@@ -24,7 +24,7 @@ for (const enabled of [false, true]) {
     const chat = { getUserId: groups.getUserId, isMember: groups.isMember, execute: groups.execute };
     const push = { sendPushNotifications: async () => ({ sent: 1, error: null }) };
     loadSource('server/index.ts', {
-      'dotenv/config': {},
+      'dotenv/config': {}, './startup-check': {}, './web': { webRootFromEnv: () => 'dist', assertWebRoot() {} },
       './services/supabase': { serverSupabase: sdk },
       './device-verifier': { notificationSessionExtender: () => async () => ({ status: 503 }) },
       './services/groups': { groupService: (client: unknown, identity: unknown) => {
@@ -61,7 +61,7 @@ for (const enabled of [false, true]) {
     assert.deepEqual(rpcCalls.map(c => c.name), ['toggle_profile_is_free', 'set_profile_is_free', 'extend_profile_is_free']);
     assert.deepEqual(JSON.parse(JSON.stringify(rpcCalls[1].args)), { target_profile_id: 'actor', new_is_free: true, duration_minutes: 30 });
     assert.equal(starts, enabled ? 1 : 0);
-    assert.equal(handlers.size, enabled ? 2 : 0);
+    assert.equal(handlers.size, 2);
     if (enabled) {
       handlers.get('SIGTERM')?.();
       await new Promise(resolve => setImmediate(resolve));

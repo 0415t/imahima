@@ -1,11 +1,10 @@
+import { apiBaseUrl } from './api-url';
 import { supabase } from './supabase';
 import { notifyAvailabilityChanged } from './availability-events';
 import { createExtendClient, type ExtendFreeResult } from './free-end-action';
 import { logoutFlow } from './logout';
 import { jwtSessionId } from './session-identity';
 export type { ExtendFreeResult } from './free-end-action';
-
-const apiUrl = process.env.EXPO_PUBLIC_API_URL;
 
 function postExtend(notification?: { receivedAt?: number }) {
     const revision = logoutFlow.revision();
@@ -14,7 +13,7 @@ function postExtend(notification?: { receivedAt?: number }) {
         ? logoutFlow.canUseNotification(notification.receivedAt)
         : logoutFlow.canUseSession();
     return createExtendClient({
-        apiUrl: supabase ? apiUrl : undefined,
+        apiUrl: supabase ? apiBaseUrl() : undefined,
         getAccessToken: async () => {
             if (!supabase || !await canUse()) return null;
             const { data, error } = await supabase.auth.getSession();

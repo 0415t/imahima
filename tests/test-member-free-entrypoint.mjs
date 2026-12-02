@@ -44,7 +44,7 @@ test('normal server/index.ts with dedicated Auth, DB and guarded workers', { tim
     await until(async () => {
       assert.equal(child.exitCode, null, 'Normal entrypoint exited before readiness');
       if (!stdout.includes('API server listening')) return false;
-      const health = await request(api, '/health');
+      const health = await request(api, '/api/health');
       return health.status === 200;
     }, 'normal entrypoint health');
     return { child, logs: () => ({ stdout, stderr }) };
@@ -79,12 +79,12 @@ test('normal server/index.ts with dedicated Auth, DB and guarded workers', { tim
     assert.equal((await request(config.url, '/rest/v1/room_members', 'POST', Object.values(report.users).map((user_id) => ({ room_id: report.room, user_id })))).status, 201);
     const normal = await start(false);
     const initialProfiles = await rows('profiles');
-    report.responses.invalid = await request(api, '/profiles/me/is-free', 'PUT', { is_free: true, duration_minutes: 30 }, 'invalid-token');
+    report.responses.invalid = await request(api, '/api/profiles/me/is-free', 'PUT', { is_free: true, duration_minutes: 30 }, 'invalid-token');
     assert.equal(report.responses.invalid.status, 401);
     assert.deepEqual(await rows('profiles'), initialProfiles);
     report.checks.push('normal entrypoint: invalid Auth rejected without profile mutation');
     for (const name of ['B', 'A']) {
-      const result = await request(api, '/profiles/me/is-free', 'PUT', { is_free: true, duration_minutes: 30 }, tokens[name]);
+      const result = await request(api, '/api/profiles/me/is-free', 'PUT', { is_free: true, duration_minutes: 30 }, tokens[name]);
       assert.equal(result.status, 200); report.responses[`${name}On`] = result;
       const profile = (await rows('profiles', `&id=eq.${report.users[name]}`))[0];
       assert.equal(profile.is_free, result.body.is_free);
@@ -94,7 +94,7 @@ test('normal server/index.ts with dedicated Auth, DB and guarded workers', { tim
     const outbox = await rows('member_free_notifications', `&event_id=eq.${report.event.id}`);
     assert.equal(outbox.length, 1); assert.equal(outbox[0].recipient_user_id, report.users.B);
     assert.equal(outbox[0].status, 'pending'); report.pending = outbox[0];
-    report.responses.reOn = await request(api, '/profiles/me/is-free', 'PUT', { is_free: true, duration_minutes: 60 }, tokens.A);
+    report.responses.reOn = await request(api, '/api/profiles/me/is-free', 'PUT', { is_free: true, duration_minutes: 60 }, tokens.A);
     assert.equal(report.responses.reOn.status, 200);
     assert.equal((await rows('member_free_events', `&actor_user_id=eq.${report.users.A}`)).length, 1);
     assert.deepEqual(await rows('member_free_notifications', `&event_id=eq.${report.event.id}`), outbox);

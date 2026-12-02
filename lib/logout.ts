@@ -2,12 +2,13 @@ import { isAuthApiError, isAuthSessionMissingError } from '@supabase/supabase-js
 import authStorage from './auth-storage';
 import { createLogoutFlow } from './logout-flow';
 import { createManagedLogout } from './managed-logout';
+import { apiBaseUrl } from './api-url';
 import { createDeviceRecoveryApi } from './device-recovery-api';
 import { supabase } from './supabase';
 import { jwtSessionId } from './session-identity';
 
 const project = process.env.EXPO_PUBLIC_SUPABASE_URL;
-const apiUrl = process.env.EXPO_PUBLIC_API_URL;
+const apiUrl = apiBaseUrl();
 const prefix = 'imahima:' + project;
 
 async function session(recover = false) {

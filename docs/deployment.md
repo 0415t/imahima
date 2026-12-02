@@ -1,0 +1,88 @@
+# Deployment (Railway, Web + API on one service)
+
+## Architecture
+
+One Railway service (Railpack, Node 24.15.0 / npm 11.12.1) serves everything from one origin:
+
+- `/api/*` – Express API (JSON). Unknown `/api/*` paths return JSON `404 {"error":"Not found"}`.
+- everything else – Expo Web static export (`dist/`). `/` is the intro page, `/sign-in`, `/home`, ... resolve to
+  their `*.html`. Unknown pages return `+not-found.html` with status 404 (no SPA fallback).
+- Cache: hashed `_expo/static` and `assets` files are `immutable` (1 year); HTML and other files are `no-cache`;
+  404 pages are `no-store`.
+
+The server runs with `tsx` (a regular dependency) via `npm run server`. In production it refuses to start if
+`dist/index.html` is missing.
+
+## Build and start
+
+| Step | Command |
+| --- | --- |
+| Install | `npm ci` (Railpack default) |
+| Build (Custom Build Command) | `npm run build:web` (output `dist/`, gitignored) |
+| Start (Custom Start Command) | `npm run server` |
+| Local check | `npm run build:web && NODE_ENV=production npm run server` |
+
+Production-mode smoke test (Windows, dummy Supabase values): startup succeeded and `/api/health` 200, `/`, `/sign-in`,
+`/home` 200, `/nope` and `/health` HTML 404, `/api/nope` JSON 404. The libuv assertion
+(`UV_HANDLE_CLOSING`, exit -1073740791) seen afterwards came from force-killing the child process from the test
+harness on Windows, not from server startup or serving; it is recorded separately from the normal startup result.
+
+## Railway settings (to configure manually)
+
+- Root Directory: repository root; Builder: Railpack; Build Command: `npm run build:web`; Start Command: `npm run server`
+- Public port 8080 (Railway injects `PORT`; the server honors it)
+- Healthcheck Path: `/api/health`
+- 1 replica, always on. Do not scale out (rate limiting and workers are per process).
+- Variables: see below. Enable "Wait for CI" only after the `web-build` check is confirmed.
+
+## Environment variables
+
+| Name | Phase | Kind | Notes |
+| --- | --- | --- | --- |
+| `EXPO_PUBLIC_SUPABASE_URL` | build | public | embedded in the Web bundle |
+| `EXPO_PUBLIC_SUPABASE_ANON_KEY` | build | public | anon key only |
+| `EXPO_PUBLIC_API_URL` | build (native/dev) | public | server origin; `/api` is appended. Not needed for production Web (same origin) |
+| `NODE_ENV=production` | runtime | – | enables strict validation and the `dist/` check |
+| `PORT` | runtime | – | set by Railway |
+| `SUPABASE_URL` | runtime | server | https required in production |
+| `SUPABASE_SERVICE_ROLE_KEY` | runtime | **secret** | never in the build environment |
+| `GROUP_RATE_SECRET` | runtime | **secret** | recommended; falls back to the service role key |
+| `DEVICE_RECOVERY_CHALLENGE_SECRET` | runtime | **secret** | 64 hex chars if used |
+| `WEB_DIST_DIR` | runtime | – | optional, default `./dist` |
+| `FREE_END_NOTIFICATIONS_ENABLED`, `MEMBER_FREE_NOTIFICATIONS_ENABLED`, `CHAT_MESSAGE_NOTIFICATIONS_ENABLED` | runtime | – | explicitly set all three to `false` in Railway Variables for the first release |
+| `EXPO_ACCESS_TOKEN` | runtime | secret | only with notifications |
+
+Startup validation (`server/config.ts`) fails fast on missing/invalid required values without printing them.
+CI (`web-build`) builds with dummy server secrets in the environment and verifies none appear in `dist/`.
+
+## API path changes
+
+All routes moved under `/api`; the old paths are removed (404).
+
+| Old | New |
+| --- | --- |
+| `/health` | `/api/health` |
+| `/profiles/me/is-free[/toggle\|/extend\|/extend-from-notification]` | `/api/profiles/...` |
+| `/groups...`, `/groups/:id/messages...` | `/api/groups...` |
+| `/device-recovery/*`, `/device-recovery/recovery/*` | `/api/device-recovery/...` |
+
+Clients build URLs through `lib/api-url.ts` (native/dev, `EXPO_PUBLIC_API_URL`) and `lib/api-url.web.ts`
+(production Web: `window.location.origin`). `lib/api-base.ts` appends `/api` exactly once. Native builds distributed
+before this change call the old paths and will break; ship a new native build.
+
+## Auth
+
+Email confirmation links land on the Supabase Site URL; the Web client strips `#access_token`-style fragments
+from the URL (`lib/auth-url.ts`) and the user signs in manually. Supabase production settings (Site URL,
+Redirect URLs, email confirmation) are not changed by this repository.
+
+## Remaining before public release
+
+- Set Supabase Site URL / Redirect URLs to the production origin; confirm "Confirm email" is on.
+- Apply all DB migrations manually before deploying.
+- **REQUIRED before public release – IP rate limiting**: `trust proxy` is intentionally NOT enabled because
+  Railway's overwrite behaviour for `X-Real-IP` / `X-Forwarded-For` is not documented. Consequence: IP-based rate
+  limits (group create/join, device-verifier) see the proxy address, so all users share one bucket. Per-user limits
+  are unaffected. Verify Railway's header behaviour and implement a safe client-IP policy before release.
+- Push is denied when `NODE_ENV=production`; workers stay disabled for this release.
+- Verify DB connectivity (pooler/TLS) from Railway.

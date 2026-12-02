@@ -117,7 +117,7 @@ test('isolated GoTrue, Express and PostgreSQL verify device ownership without ex
     await once(server, 'listening');
     const origin = `http://127.0.0.1:${server.address().port}`;
     async function post(action, body, status = 200, access = first.access) {
-      const response = await localFetch(origin)(origin + '/device-recovery/' + action, {
+      const response = await localFetch(origin)(origin + '/api/device-recovery/' + action, {
         method: 'POST', headers: { ...(access ? { authorization: 'Bearer ' + access } : {}), 'content-type': 'application/json' },
         body: JSON.stringify(body),
       });
@@ -129,7 +129,7 @@ test('isolated GoTrue, Express and PostgreSQL verify device ownership without ex
       // Express sends the headers after COMMIT. The caller never reads the
       // response body and must recover the result through the normal API.
       await new Promise((resolve, reject) => {
-        const req = request(origin + '/device-recovery/' + action, {
+        const req = request(origin + '/api/device-recovery/' + action, {
           method: 'POST', agent, signal: t.signal,
           headers: { ...(access ? { authorization: 'Bearer ' + access } : {}), 'content-type': 'application/json' },
         }, response => {
@@ -198,7 +198,7 @@ test('isolated GoTrue, Express and PostgreSQL verify device ownership without ex
           await once(limiter, 'listening');
           const limiterOrigin = `http://127.0.0.1:${limiter.address().port}`;
           const probe = (source, body) => isolatedFetch(limiterOrigin, agent, subtest.signal, source)(
-            limiterOrigin + '/device-recovery/recovery/challenge', {
+            limiterOrigin + '/api/device-recovery/recovery/challenge', {
               method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
             });
           for (const source of ['127.0.0.1', '127.0.0.2']) {
@@ -857,7 +857,7 @@ test('isolated GoTrue, Express and PostgreSQL verify device ownership without ex
     assert.equal(stack.query(`SELECT auth_revocation_confirmed_at IS NULL FROM push_private.installation_bindings WHERE ${boundWhere};`), 't');
     stack.query(`UPDATE push_private.installation_bindings SET session_id='${oldSession}' WHERE ${boundWhere};`);
 
-    const extendFromNotification = access => localFetch(origin)(origin + '/profiles/me/is-free/extend-from-notification', {
+    const extendFromNotification = access => localFetch(origin)(origin + '/api/profiles/me/is-free/extend-from-notification', {
       method: 'POST', headers: { authorization: 'Bearer ' + access, 'content-type': 'application/json' },
       body: JSON.stringify({ claim_id: randomUUID() }),
     });

@@ -25,7 +25,7 @@ describe('Chat HTTP contracts', () => {
     server = createServer(createApp({ ...disabledTimerDependencies, getUserId: deps.getUserId, toggleIsFree: async () => ({ isFree: false, error: null }) }, undefined, deps));
     server.listen(0, '127.0.0.1'); await once(server, 'listening');
     const address = server.address(); assert.ok(address && typeof address !== 'string');
-    base = `http://127.0.0.1:${address.port}/groups/${room}`;
+    base = `http://127.0.0.1:${address.port}/api/groups/${room}`;
   });
   afterEach(async () => { server.close(); server.closeAllConnections(); await once(server, 'close'); });
   const request = (path: string, method = 'GET', body?: unknown, token = 'valid') => fetch(base + path, {
@@ -97,7 +97,7 @@ describe('Chat HTTP contracts', () => {
     deps.getUserId = async () => { throw Error('secret'); }; await check();
   });
   for (const route of ['lowercase', 'upper-resource', 'mixed-prefix']) it(`returns safe coded JSON for invalid JSON and oversized bodies: ${route}`, async () => {
-    const url = route === 'mixed-prefix' ? base.replace('/groups/', '/GrOuPs/') + '/MeSsAgEs'
+    const url = route === 'mixed-prefix' ? base.replace('/api/groups/', '/api/GrOuPs/') + '/MeSsAgEs'
       : base + (route === 'upper-resource' ? '/MESSAGES' : '/messages');
     for (const [body, status, code] of [['{bad', 400, 'INVALID_INPUT'], [JSON.stringify({ body: 'x'.repeat(110000) }), 413, 'PAYLOAD_TOO_LARGE']] as const) {
       const r = await fetch(url, { method: 'POST', headers: { Authorization: 'Bearer valid', 'Content-Type': 'application/json' }, body, signal: AbortSignal.timeout(2000) });
