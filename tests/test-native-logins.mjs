@@ -176,6 +176,19 @@ test('native LOGIN follow-up: atomic creation, preserved bootstrap, real TLS and
       assert.equal((await auditNativeLogins(admin,{target,receipt})).status,'passed');
     });
 
+    await t.test('runtime verification rejects missing push_private USAGE for either verifier',async()=>{
+      const verify=()=>verifyLoginConnections({connectLogin:pair=>poolSession(localUrl(pair))});
+      const checkpointBefore=(await admin.query('SELECT * FROM imahima_provisioning.state')).rows;
+      for(const pair of loginPairs) {
+        await admin.query(`REVOKE USAGE ON SCHEMA push_private FROM ${pair.verifier}`);
+        try { await assert.rejects(verify(),rejected('NATIVE_VERIFIER_SCHEMA_USAGE')); }
+        finally { await admin.query(`GRANT USAGE ON SCHEMA push_private TO ${pair.verifier}`); }
+        assert.equal((await verify()).status,'passed');
+      }
+      assert.deepEqual((await admin.query('SELECT * FROM imahima_provisioning.state')).rows,checkpointBefore);
+      assert.equal((await auditNativeLogins(admin,{target,receipt})).status,'passed');
+    });
+
     await t.test('wrong CA and wrong server name fail real TLS handshakes',async()=>{
       for(const ssl of [
         {ca:rootCertificates[0],rejectUnauthorized:true,servername:'localhost'},

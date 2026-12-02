@@ -234,6 +234,8 @@ export async function verifyLoginConnections({connectLogin}) {
         await client.query(`SET LOCAL ROLE ${pair.verifier}`);
         const {rows:[{role}]}=await client.query('SELECT current_user::text AS role');
         requireCondition(role===pair.verifier,'NATIVE_SET_ROLE_FAILED');
+        const {rows:[{usage}]}=await client.query("SELECT has_schema_privilege(current_user,'push_private','USAGE') AS usage");
+        requireCondition(usage,'NATIVE_VERIFIER_SCHEMA_USAGE');
         const functions=(await client.query(`SELECT n.nspname||'.'||p.proname||'('||
           replace(pg_catalog.oidvectortypes(p.proargtypes),' ','')||')' AS signature
           FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
