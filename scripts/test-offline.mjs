@@ -31,6 +31,8 @@ const files = [
 ];
 
 const excluded = {
+  'tests/test-provisioning.mjs': ['Integration', 'Required signup CI: isolated provisioning, failure rollback and safe resume; npm run test:provisioning'],
+  'tests/test-native-logins.mjs': ['Integration', 'Required signup CI: isolated native LOGIN atomicity, privileges and real TLS; npm run test:native-logins'],
   'tests/test-signup-display-name-integration.mjs': ['Integration', 'Required CI: isolated real Auth/PostgREST and all ledger migrations; npm run test:signup'],
   'tests/test-custom-free-timer-integration.mjs': ['Integration', 'Required signup CI: historical 39-migration rebuild/upgrade plus latest full-schema production HTTP timer regression'],
   'tests/test-chat-db-concurrency.mjs': ['DB', '隔離PostgreSQLの並行接続'],
