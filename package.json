@@ -10,6 +10,8 @@
     "test:db": "node scripts/test-db.mjs",
     "test:signup": "node --import tsx --test --test-reporter=tap tests/test-signup-display-name-integration.mjs",
     "test:login": "node --import tsx --test tests/test-device-verifier-integration.mjs",
+    "test:provisioning": "node --test --test-reporter=tap tests/test-provisioning.mjs",
+    "test:native-logins": "node --import tsx --test --test-reporter=tap tests/test-native-logins.mjs",
     "test:persistence": "tsx integration/test-session-persistence.ts",
     "test:profile-toggle": "tsx --test tests/test-profile-toggle.ts",
     "reset-project": "node ./scripts/reset-project.js",

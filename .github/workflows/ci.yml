@@ -107,6 +107,12 @@ jobs:
       - name: Timer HTTP regression on historical and current full schema
         shell: bash
         run: node --test --test-reporter=tap tests/test-custom-free-timer-integration.mjs | tee signup-timer-results.tap
+      - name: Isolated provisioning, failures and safe resume
+        shell: bash
+        run: npm run test:provisioning | tee provisioning-results.tap
+      - name: Native LOGIN atomicity, privileges and real TLS
+        shell: bash
+        run: npm run test:native-logins | tee native-login-results.tap
       - name: Save signup test results
         if: always()
         uses: actions/upload-artifact@v4
@@ -115,6 +121,8 @@ jobs:
           path: |
             signup-results.tap
             signup-timer-results.tap
+            provisioning-results.tap
+            native-login-results.tap
           if-no-files-found: error
 
   web-build:

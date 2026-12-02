@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { existsSync,writeFileSync,readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { createServer as createTcpServer } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -107,6 +109,35 @@ export function createStack(signal, { allowSignup = false, migrationThrough, onM
   function query(input) {
     verifyIdentity();
     return admin(input);
+  }
+  function enableTestTls(directory) {
+    // Only the already-verified owned container; never a Hosted endpoint.
+    verifyIdentity();
+    // The pinned Supabase image has no OpenSSL executable. Use the host tool
+    // (Git for Windows bundles it) and copy only into this owned container.
+    const bundled='C:/Program Files/Git/usr/bin/openssl.exe';
+    const executable=process.platform==='win32' && existsSync(bundled)?bundled:'openssl';
+    const key=join(directory,'test.key'),cert=join(directory,'test.crt'),config=join(directory,'openssl.cnf');
+    writeFileSync(config,'[req]\ndistinguished_name=dn\nx509_extensions=ext\nprompt=no\n[dn]\nCN=localhost\n[ext]\nsubjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=critical,CA:TRUE\n');
+    const generated=spawnSync(executable,['req','-x509','-newkey','rsa:2048','-nodes','-days','2',
+      '-config',config,'-keyout',key,'-out',cert],{env:cleanEnv,windowsHide:true,encoding:'utf8',timeout:30000});
+    assert.equal(generated.status,0,'Owned test certificate generation failed');
+    docker(['cp',key,`${db}:/tmp/imahima-test-tls.key`]);
+    docker(['cp',cert,`${db}:/tmp/imahima-test-tls.crt`]);
+    docker(['exec','-u','0',db,'chown','postgres:postgres','/tmp/imahima-test-tls.key','/tmp/imahima-test-tls.crt']);
+    docker(['exec','-u','0',db,'chmod','600','/tmp/imahima-test-tls.key']);
+    // The test image trusts loopback by default. Force actual password auth for
+    // just the two newly created LOGINs; otherwise a wrong-password probe passes.
+    const hba=admin('SHOW hba_file;');
+    assert.ok(['/etc/postgresql/pg_hba.conf','/var/lib/postgresql/data/pg_hba.conf'].includes(hba),'Unexpected owned HBA path');
+    const existingHba=docker(['exec',db,'cat',hba]);
+    const hbaFile=join(directory,'pg_hba.conf');
+    writeFileSync(hbaFile,'hostssl all imahima_device_api_login 127.0.0.1/32 scram-sha-256\n'+
+      'hostssl all imahima_logout_recovery_api_login 127.0.0.1/32 scram-sha-256\n'+existingHba+'\n');
+    docker(['cp',hbaFile,`${db}:${hba}`]);
+    docker(['exec','-u','0',db,'chown','postgres:postgres',hba]);
+    admin("ALTER SYSTEM SET ssl='on'; ALTER SYSTEM SET ssl_cert_file='/tmp/imahima-test-tls.crt'; ALTER SYSTEM SET ssl_key_file='/tmp/imahima-test-tls.key'; SELECT pg_reload_conf();");
+    return readFileSync(cert,'utf8');
   }
   function openSqlSession() {
     verifyIdentity();
@@ -330,5 +361,5 @@ export function createStack(signal, { allowSignup = false, migrationThrough, onM
     assert.equal(response.status, 200);
     return JSON.parse(response.body);
   }
-  return {start,stop,query,verifyIdentity,openSqlSession,openPostgresRelay,readMail};
+  return {start,stop,query,verifyIdentity,openSqlSession,openPostgresRelay,readMail,enableTestTls};
 }

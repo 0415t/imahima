@@ -19,7 +19,7 @@ The server runs with `tsx` (a regular dependency) via `npm run server`. In produ
 | --- | --- |
 | Install | `npm ci` (Railpack default) |
 | Build (Custom Build Command) | `npm run build:web` (output `dist/`, gitignored) |
-| Start (Custom Start Command) | `npm run server` |
+| Start (Web + native, Custom Start Command) | `node scripts/db/native-login-settings.mjs write-ca && node --import tsx scripts/db/native-logins.mjs verify-runtime && npm run server` |
 | Local check | `npm run build:web && NODE_ENV=production npm run server` |
 
 Production-mode smoke test (Windows, dummy Supabase values): startup succeeded and `/api/health` 200, `/`, `/sign-in`,
@@ -29,7 +29,7 @@ harness on Windows, not from server startup or serving; it is recorded separatel
 
 ## Railway settings (to configure manually)
 
-- Root Directory: repository root; Builder: Railpack; Build Command: `npm run build:web`; Start Command: `npm run server`
+- Root Directory: repository root; Builder: Railpack; Build Command: `npm run build:web`; Start Command: use the Web + native command above
 - Public port 8080 (Railway injects `PORT`; the server honors it)
 - Healthcheck Path: `/api/health`
 - 1 replica, always on. Do not scale out (rate limiting and workers are per process).
@@ -40,14 +40,17 @@ harness on Windows, not from server startup or serving; it is recorded separatel
 | Name | Phase | Kind | Notes |
 | --- | --- | --- | --- |
 | `EXPO_PUBLIC_SUPABASE_URL` | build | public | embedded in the Web bundle |
-| `EXPO_PUBLIC_SUPABASE_ANON_KEY` | build | public | anon key only |
+| `EXPO_PUBLIC_SUPABASE_ANON_KEY` | build | public | publishable or legacy anon key; never a server key |
 | `EXPO_PUBLIC_API_URL` | build (native/dev) | public | server origin; `/api` is appended. Not needed for production Web (same origin) |
 | `NODE_ENV=production` | runtime | – | enables strict validation and the `dist/` check |
 | `PORT` | runtime | – | set by Railway |
 | `SUPABASE_URL` | runtime | server | https required in production |
-| `SUPABASE_SERVICE_ROLE_KEY` | runtime | **secret** | never in the build environment |
+| `SUPABASE_SERVICE_ROLE_KEY` | runtime consumer | **secret** | never embedded in Web output or printed by the build |
 | `GROUP_RATE_SECRET` | runtime | **secret** | recommended; falls back to the service role key |
 | `DEVICE_RECOVERY_CHALLENGE_SECRET` | runtime | **secret** | 64 hex chars if used |
+| `DEVICE_VERIFIER_DATABASE_URL` | runtime | **secret** | dedicated device LOGIN through Session pooler 5432, verified TLS |
+| `DEVICE_RECOVERY_DATABASE_URL` | runtime | **secret** | dedicated recovery LOGIN through the same pooler, verified TLS |
+| `SUPABASE_DB_CA_BASE64` | runtime | CA certificate | start command writes `/tmp/imahima-supabase-db-ca.crt`; URLs use this Linux path |
 | `WEB_DIST_DIR` | runtime | – | optional, default `./dist` |
 | `TRUST_RAILWAY_EDGE_IP` | runtime | – | set `true` on Railway only: use Railway's `X-Real-IP` for IP rate limits |
 | `FREE_END_NOTIFICATIONS_ENABLED`, `MEMBER_FREE_NOTIFICATIONS_ENABLED`, `CHAT_MESSAGE_NOTIFICATIONS_ENABLED` | runtime | – | explicitly set all three to `false` in Railway Variables for the first release |
@@ -55,6 +58,16 @@ harness on Windows, not from server startup or serving; it is recorded separatel
 
 Startup validation (`server/config.ts`) fails fast on missing/invalid required values without printing them.
 CI (`web-build`) builds with dummy server secrets in the environment and verifies none appear in `dist/`.
+Railway Variables can also be supplied during builds: do not print environment variables or expose server keys through `EXPO_PUBLIC_*`.
+
+The native-ready start command materializes the CA, checks both dedicated connections with the production Pool,
+then starts Express only after certificate/hostname/role verification succeeds. `tsx`, `pg`, and the server's
+other imports are regular root dependencies, not development-only dependencies. The deployment source must retain
+`scripts/db/*.mjs`, `scripts/db/provision-catalog.sql`, `scripts/db/ledger.mjs`, and
+`verification/issue35/sql-transactions.mjs`; `.runtime` and local certificates are not uploaded.
+See [native LOGIN setup](native-login-setup.md) for secret export and future Railway verification, and
+[new DB provisioning](supabase-provisioning.md) for the 41-migration bootstrap. Starting the service does not
+apply migrations, create LOGINs, or change the bootstrap checkpoint. Keep notification workers off.
 
 ## API path changes
 
@@ -80,7 +93,10 @@ Redirect URLs, email confirmation) are not changed by this repository.
 ## Remaining before public release
 
 - Set Supabase Site URL / Redirect URLs to the production origin; confirm "Confirm email" is on.
-- Apply all DB migrations manually before deploying.
+- For a fresh project, apply the 41 migrations in ledger order with the dedicated runner, then audit and activate cron.
+  For the current production project this has already been completed according to the operator's report; do not replay SQL.
+  Dedicated native LOGIN creation, verification and follow-up audit are also operator-reported complete. Use the native
+  follow-up audit rather than rewriting the initial bootstrap checkpoint. These reports do not establish Railway runtime readiness.
 - **IP rate limiting (resolved by opt-in)**: Railway staff state (Railway Central Station, "X-Real-IP Header Trust and
   Spoofing Protection for API Rate Limiting") that the public HTTP edge overwrites `X-Real-IP`, `X-Forwarded-For`,
   `X-Forwarded-Proto` and `X-Forwarded-Host`, and recommend `X-Real-IP` for IP rate limiting; the socket peer is
