@@ -10,6 +10,7 @@ import { normalizeApiBase } from '../lib/api-base';
 import { scrubAuthCredentialsFromUrl } from '../lib/auth-url';
 import { createApp } from '../server/app';
 import { validateServerEnv } from '../server/config';
+import { clientAddress } from '../server/client-ip';
 import { assertWebRoot } from '../server/web';
 
 describe('web and API serving', () => {
@@ -104,7 +105,7 @@ describe('server environment validation', () => {
   });
 
   it('starts with every notification variable unset', () => {
-    assert.deepEqual(validateServerEnv({ ...valid, NODE_ENV: 'production', GROUP_RATE_SECRET: 'y' }),
+    assert.deepEqual(validateServerEnv({ ...valid, NODE_ENV: 'production', GROUP_RATE_SECRET: 'y', TRUST_RAILWAY_EDGE_IP: 'true' }),
       { errors: [], warnings: [] });
   });
 
@@ -145,5 +146,54 @@ describe('email confirmation URL handling', () => {
   it('leaves unrelated fragments alone', () => {
     assert.deepEqual(run(''), { removed: false, calls: [] });
     assert.deepEqual(run('#section'), { removed: false, calls: [] });
+  });
+});
+
+describe('web root under a directory named assets', () => {
+  it('still revalidates HTML', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'imahima-assets-'));
+    const dist = join(base, 'assets', 'dist');
+    mkdirSync(dist, { recursive: true });
+    writeFileSync(join(dist, 'index.html'), '<h1>landing</h1>');
+    const unused = async () => { throw new Error('unexpected'); };
+    const server = createServer(createApp({ getUserId: unused } as never, undefined, undefined, undefined, undefined, undefined, { webRoot: dist }));
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      const response = await fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}/`);
+      assert.equal(response.headers.get('cache-control'), 'no-cache');
+    } finally {
+      server.close();
+      await once(server, 'close');
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('client address for IP rate limits', () => {
+  const request = (realIp: unknown, socket = '10.0.0.9') =>
+    ({ headers: { 'x-real-ip': realIp, 'x-forwarded-for': '6.6.6.6' }, socket: { remoteAddress: socket } }) as never;
+  const trusted = { TRUST_RAILWAY_EDGE_IP: 'true' };
+
+  it('ignores forwarding headers unless explicitly enabled', () => {
+    assert.equal(clientAddress(request('203.0.113.7'), {}), '10.0.0.9');
+    assert.equal(clientAddress(request('203.0.113.7'), { TRUST_RAILWAY_EDGE_IP: 'yes' }), '10.0.0.9');
+  });
+
+  it('uses only X-Real-IP when enabled and never X-Forwarded-For', () => {
+    assert.equal(clientAddress(request('203.0.113.7'), trusted), '203.0.113.7');
+    assert.equal(clientAddress(request(undefined), trusted), '10.0.0.9');
+  });
+
+  it('falls back to the socket for malformed or multiple values', () => {
+    for (const bad of ['6.6.6.6, 7.7.7.7', 'not-an-ip', '', ['1.1.1.1', '2.2.2.2'], '1.1.1.1:80']) {
+      assert.equal(clientAddress(request(bad), trusted), '10.0.0.9', String(bad));
+    }
+  });
+
+  it('groups IPv6 clients by /64', () => {
+    const a = clientAddress(request('2001:db8:1:2::1'), trusted);
+    assert.equal(a, clientAddress(request('2001:0db8:0001:0002:ffff::9'), trusted));
+    assert.notEqual(a, clientAddress(request('2001:db8:1:3::1'), trusted));
   });
 });

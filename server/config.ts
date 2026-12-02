@@ -26,6 +26,7 @@ export function validateServerEnv(env: Env): { errors: string[]; warnings: strin
       warnings.push(`Notification workers enabled in production (${workers.join(', ')}); Push delivery is denied by policy until the Push ownership finding is resolved`);
     }
     if (!env.GROUP_RATE_SECRET) warnings.push('GROUP_RATE_SECRET is not set; the service role key is used for rate-limit hashing');
+    if (env.TRUST_RAILWAY_EDGE_IP !== 'true') warnings.push('TRUST_RAILWAY_EDGE_IP is not true; IP rate limits use the proxy address and are shared by all users');
   }
   return { errors, warnings };
 }

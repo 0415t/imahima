@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { Router } from 'express';
 import { authenticate } from './auth';
+import { clientAddress } from './client-ip';
 import { requestStep } from './timeouts';
 
 export type GroupOperation = 'create' | 'join' | 'list' | 'members' | 'leave' | 'invite';
@@ -45,10 +46,10 @@ export function groupRouter(deps: GroupDependencies) {
           res.status(404).json({ error: 'Group not found' }); return;
         }
         if (operation === 'join' || operation === 'create') {
-          // No trust proxy override: do not trust a caller-supplied X-Forwarded-For.
+          // No trust proxy: the client IP comes only from clientAddress (explicit opt-in to Railway's X-Real-IP).
           const hash = (value: string) => createHmac('sha256', deps.rateSecret).update(value).digest('hex');
           const userAllowed = await requestStep(() => deps.consumeRate(hash(`${operation}:user:${userId}`), 5));
-          const ipAllowed = await requestStep(() => deps.consumeRate(hash(`${operation}:ip:${req.ip ?? 'unknown'}`), 30));
+          const ipAllowed = await requestStep(() => deps.consumeRate(hash(`${operation}:ip:${clientAddress(req)}`), 30));
           if (!userAllowed || !ipAllowed) {
             res.set('Retry-After', '60').status(429).json({ error: 'Too many attempts' }); return;
           }

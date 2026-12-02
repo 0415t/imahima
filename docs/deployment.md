@@ -49,6 +49,7 @@ harness on Windows, not from server startup or serving; it is recorded separatel
 | `GROUP_RATE_SECRET` | runtime | **secret** | recommended; falls back to the service role key |
 | `DEVICE_RECOVERY_CHALLENGE_SECRET` | runtime | **secret** | 64 hex chars if used |
 | `WEB_DIST_DIR` | runtime | – | optional, default `./dist` |
+| `TRUST_RAILWAY_EDGE_IP` | runtime | – | set `true` on Railway only: use Railway's `X-Real-IP` for IP rate limits |
 | `FREE_END_NOTIFICATIONS_ENABLED`, `MEMBER_FREE_NOTIFICATIONS_ENABLED`, `CHAT_MESSAGE_NOTIFICATIONS_ENABLED` | runtime | – | explicitly set all three to `false` in Railway Variables for the first release |
 | `EXPO_ACCESS_TOKEN` | runtime | secret | only with notifications |
 
@@ -80,9 +81,15 @@ Redirect URLs, email confirmation) are not changed by this repository.
 
 - Set Supabase Site URL / Redirect URLs to the production origin; confirm "Confirm email" is on.
 - Apply all DB migrations manually before deploying.
-- **REQUIRED before public release – IP rate limiting**: `trust proxy` is intentionally NOT enabled because
-  Railway's overwrite behaviour for `X-Real-IP` / `X-Forwarded-For` is not documented. Consequence: IP-based rate
-  limits (group create/join, device-verifier) see the proxy address, so all users share one bucket. Per-user limits
-  are unaffected. Verify Railway's header behaviour and implement a safe client-IP policy before release.
+- **IP rate limiting (resolved by opt-in)**: Railway staff state (Railway Central Station, "X-Real-IP Header Trust and
+  Spoofing Protection for API Rate Limiting") that the public HTTP edge overwrites `X-Real-IP`, `X-Forwarded-For`,
+  `X-Forwarded-Proto` and `X-Forwarded-Host`, and recommend `X-Real-IP` for IP rate limiting; the socket peer is
+  Railway's proxy. Express `trust proxy` stays OFF. `server/client-ip.ts` reads only `X-Real-IP` and only when
+  `TRUST_RAILWAY_EDGE_IP=true` (set it in Railway Variables); invalid/multiple values fall back to the socket address and
+  IPv6 clients are bucketed by /64. Group create/join and device-recovery limits use it; per-user limits are unchanged.
+  Residual risk: Railway offers no signed header or listener restriction, so other services in the same project can
+  reach the port over the private network and forge `X-Real-IP`. Keep the project to this one service (or trusted
+  ones) and do not expose the service via TCP proxy. Railway states these details may change; re-check at release.
+  Without the variable, all users share one IP bucket (startup warns).
 - Push is denied when `NODE_ENV=production`; workers stay disabled for this release.
 - Verify DB connectivity (pooler/TLS) from Railway.

@@ -3,6 +3,7 @@ import express, { type ErrorRequestHandler } from 'express';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Pool, type PoolClient } from 'pg';
 import { authenticationErrorStatus } from './auth';
+import { clientAddress } from './client-ip';
 import { abortable, TIMEOUTS } from './timeouts';
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -334,7 +335,7 @@ export function logoutRecoveryRouter(pool?: Pool, issuer?: string, challengeSecr
       let leave: (() => void) | undefined;
       try {
         if (!pool || !issuer || challengeSecret?.length !== 32) throw new Rejected(503);
-        const source = request.socket.remoteAddress ?? 'unknown';
+        const source = clientAddress(request);
         const body = request.body;
         if (!request.is('application/json') || !body || Array.isArray(body) ||
             Object.keys(body).some(field => !recoveryFields.has(field))) throw new Rejected(400);

@@ -25,7 +25,8 @@ export function webStatic(root: string): RequestHandler {
     redirect: false,
     setHeaders(response, filePath) {
       // Hashed build output is immutable; HTML and unhashed files must revalidate.
-      response.setHeader('Cache-Control', immutableDirectories.test(filePath)
+      const relative = '/' + filePath.slice(root.length).replace(/\\/g, '/').replace(/^\/+/, '');
+      response.setHeader('Cache-Control', immutableDirectories.test(relative) && !relative.endsWith('.html')
         ? 'public, max-age=31536000, immutable'
         : 'no-cache');
     },
