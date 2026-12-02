@@ -2,7 +2,7 @@ import { readFileSync,existsSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import pg from 'pg';
 import { createDeviceVerifierPool } from '../../server/device-verifier.ts';
-import { requireCondition,safeFailure } from './provision-core.mjs';
+import { requireCondition,requireSafePgOptions,safeFailure } from './provision-core.mjs';
 import { validateNativeTarget,validateSecrets,generateSecrets,loginPairs,nativePreflight,
   createNativeLogins,auditNativeLogins,verifyLoginConnections } from './native-logins-core.mjs';
 import { validateCa,writePrivateJson,buildLoginUrl,runtimeValues,validateRuntimeEnvironment } from './native-login-settings.mjs';
@@ -32,7 +32,8 @@ export async function main(args=process.argv.slice(2),env=process.env) {
       writePrivateJson(secretFile,generateSecrets());
       return {status:'generated',mode};
     }
-    requireCondition(env.NODE_TLS_REJECT_UNAUTHORIZED!=='0','NATIVE_TLS_OVERRIDE_FORBIDDEN');
+    requireCondition(env.NODE_TLS_REJECT_UNAUTHORIZED!=='0' && process.env.NODE_TLS_REJECT_UNAUTHORIZED!=='0','NATIVE_TLS_OVERRIDE_FORBIDDEN');
+    requireSafePgOptions(env);
     if(mode==='verify-runtime') {
       phase='runtime-settings';
       validateRuntimeEnvironment(env);

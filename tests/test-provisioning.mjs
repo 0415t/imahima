@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
-import { mkdtemp,writeFile,rm } from 'node:fs/promises';
+import { createHash,randomBytes } from 'node:crypto';
+import { mkdtemp,readFile,writeFile,rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -8,6 +8,7 @@ import pg from 'pg';
 import { createStack } from './helpers/issue36-stack.mjs';
 import { developmentRef,lockKey,validateHostedTarget,runProvisioning,safeFailure } from '../scripts/db/provision-core.mjs';
 import { main } from '../scripts/db/provision.mjs';
+import { applyRecorded } from '../verification/issue35/sql-transactions.mjs';
 
 const ref='abcdefghijklmnopqrst';
 const validTarget={projectRef:ref,systemIdentifier:'1234567890123456789',
@@ -49,6 +50,17 @@ test('CLI rejects unsafe targets and API mismatch before database transport, ign
       return {status:200,headers:new Headers({'sb-project-ref':developmentRef}),json:async()=>({disable_signup:true})};
     };
     await assert.rejects(main(['preflight','--target',targetPath,'--project-ref',developmentRef],env),refusal('FORBIDDEN_PROJECT_REF'));
+    assert.equal(requests,0);
+    const args=['preflight','--target',targetPath,'--project-ref',ref];
+    await assert.rejects(main(args,{...env,NODE_TLS_REJECT_UNAUTHORIZED:'0'}),refusal('TLS_OVERRIDE_FORBIDDEN'));
+    await assert.rejects(main(args,{...env,PGOPTIONS:'-c default_transaction_read_only=on'}),refusal('PGOPTIONS_FORBIDDEN'));
+    const previous=process.env.PGOPTIONS;
+    try {
+      process.env.PGOPTIONS='-c role=postgres';
+      await assert.rejects(main(args,env),refusal('PGOPTIONS_FORBIDDEN'));
+    } finally {
+      if(previous===undefined) delete process.env.PGOPTIONS; else process.env.PGOPTIONS=previous;
+    }
     assert.equal(requests,0);
     await assert.rejects(main(['preflight','--target',targetPath,'--project-ref',ref],env),refusal('API_PROJECT_REF_MISMATCH'));
     assert.equal(requests,1);
@@ -102,13 +114,14 @@ test('owned isolated Supabase: fresh provisioning, atomic failures, resume, guar
 
     await t.test('history INSERT failure rolls back migration 21 DDL, classification and checkpoint',async()=>{
       const committed=[];
+      const sentinel=Object.assign(new Error('synthetic secret error detail'),{code:'P0001'});
       const failing={query:async(sql,args)=>{
         if(sql.startsWith('insert into supabase_migrations.schema_migrations') && args[0]==='20261116000000') {
-          throw Object.assign(new Error('synthetic secret error detail'),{code:'P0001'});
+          throw sentinel;
         }
         return client.query(sql,args);
       }};
-      await assert.rejects(run('apply',{onProgress:x=>committed.push(x.applied)},failing));
+      await assert.rejects(run('apply',{onProgress:x=>committed.push(x.applied)},failing),error=>error===sentinel);
       assert.equal(await history(),20);
       assert.equal(committed.at(-1),20);
       assert.equal((await client.query('SELECT applied_count FROM imahima_provisioning.state')).rows[0].applied_count,20);
@@ -119,7 +132,37 @@ test('owned isolated Supabase: fresh provisioning, atomic failures, resume, guar
       await assert.rejects(run('apply'),refusal('EXPLICIT_RESUME_REQUIRED'));
     });
 
+    await t.test('zero-row history INSERT rolls back real DDL and checkpoint; nonempty rule is refused',async()=>{
+      const before=(await client.query('SELECT * FROM imahima_provisioning.state')).rows;
+      const rows=await history();
+      let committed=false;
+      await client.query('CREATE RULE suppress_history AS ON INSERT TO supabase_migrations.schema_migrations DO INSTEAD NOTHING');
+      try {
+        await assert.rejects(run('preflight'),refusal('HISTORY_TABLE_SHAPE_OR_OWNER_MISMATCH'));
+        await assert.rejects(applyRecorded(client,{
+          version:'20990101000000',name:'rollback_probe',sql:'CREATE TABLE public.rollback_probe(id integer);',
+          beforeRecord:()=>client.query('UPDATE imahima_provisioning.state SET applied_count=21'),
+          onCommitted:()=>{committed=true;},
+        }),/History INSERT must affect exactly one row/);
+        assert.equal(committed,false);
+        assert.equal((await client.query("SELECT to_regclass('public.rollback_probe') AS present")).rows[0].present,null);
+        assert.equal(await history(),rows);
+        assert.deepEqual((await client.query('SELECT * FROM imahima_provisioning.state')).rows,before);
+      } finally { await client.query('DROP RULE suppress_history ON supabase_migrations.schema_migrations'); }
+    });
+
     await t.test('catalog drift and a missing historical version prevent resume',async()=>{
+      const before=(await client.query('SELECT * FROM imahima_provisioning.state')).rows;
+      for(const table of ['public.profiles','imahima_provisioning.state']) {
+        await client.query(`CREATE RULE suppress_update AS ON UPDATE TO ${table} DO INSTEAD NOTHING`);
+        try {
+          for(const enabled of ['DISABLE','ENABLE ALWAYS']) {
+            await client.query(`ALTER TABLE ${table} ${enabled} RULE suppress_update`);
+            await assert.rejects(run('preflight'),refusal('UNEXPECTED_REWRITE_RULE'));
+          }
+        } finally { await client.query(`DROP RULE suppress_update ON ${table}`); }
+      }
+      assert.deepEqual((await client.query('SELECT * FROM imahima_provisioning.state')).rows,before);
       await client.query('ALTER TABLE public.profiles DISABLE ROW LEVEL SECURITY');
       try { await assert.rejects(run('apply',{resume:true}),refusal('CATALOG_CHANGED_SINCE_CHECKPOINT')); }
       finally { await client.query('ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY'); }
@@ -168,9 +211,18 @@ test('owned isolated Supabase: fresh provisioning, atomic failures, resume, guar
       const report=await run('audit');
       assert.equal(report.status,'passed');
       assert.equal(report.audit.cronActive,false);
+      // Reproduce the original f9ed3ae fingerprint without the new rule guard.
+      const sql=await readFile(new URL('../scripts/db/provision-catalog.sql',import.meta.url),'utf8');
+      const catalog=(await client.query(sql)).rows[0].catalog;
+      const cron=(await client.query('SELECT jobname,database,username,schedule,active,command FROM cron.job ORDER BY jobid')).rows;
+      const legacyHash=createHash('sha256').update(catalog+JSON.stringify(cron)).digest('hex');
+      assert.equal(before[0].catalog_hash,legacyHash);
       assert.deepEqual((await client.query('SELECT * FROM imahima_provisioning.state')).rows,before);
       assert.equal((await run('activate-cron')).cronActive,true);
-      assert.equal((await run('apply',{resume:true})).cronActive,true);
+      const activated=(await client.query('SELECT * FROM imahima_provisioning.state')).rows;
+      await assert.rejects(run('apply',{resume:true}),refusal('APPLY_CRON_ALREADY_ACTIVE_USE_AUDIT'));
+      assert.deepEqual((await client.query('SELECT * FROM imahima_provisioning.state')).rows,activated);
+      assert.equal((await client.query('SELECT active FROM cron.job')).rows[0].active,true);
       assert.equal((await run('audit')).audit.cronActive,true);
       // Scheduler is intentionally disabled by createStack. Activation does not
       // establish Hosted worker timing; run exactly the expiry function locally.

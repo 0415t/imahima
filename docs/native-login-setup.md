@@ -126,6 +126,9 @@ verify-runtimeは実際の2つの接続URLで**実サーバーと同じPool実�
 証明書/ホスト名検証が成功したTLSSocket、実session_user、ロール属性・所属、
 直接権限の拒否、対応verifierへだけSET ROLEできることを確認する。
 成功時だけサーバーを起動する。TLS検証を無効にする回避策はない。
+SET ROLE後のRPC実行権限は、41本の最終状態に対応する独立した署名リストと完全一致を確認する。
+必須関数・実行権限の欠落、余分な実行権限は`NATIVE_VERIFIER_EXECUTE`で拒否する。
+空でない`PGOPTIONS`も管理接続・verify-runtimeともに接続前に拒否する。
 pg_stat_sslだけではpooler手前のTLSを確認できないため、クライアント側の検証を使う。
 
 管理接続でのproject ref/DB識別子照合は作成・audit・verifyで実施する。
@@ -145,3 +148,18 @@ HostのOpenSSL（WindowsではGit同梱）で試験用CA/証明書を作り、�
 localhostのtrust認証による偽陽性を避けるため、当該2LOGINに限りSCRAM認証を強制する。
 正常TLS、誤CA、誤ホスト名、誤パスワード、原子性、監査・誤指定・同時実行拒否を確認する。
 実Hosted Session pooler・Railwayネットワーク・ネイティブ実機/APIの書き込み動作は別工程。
+
+## 構築済み本番での追加確認（操作者が承認後に実行）
+
+秘密値・接続URL・証明書・receipt・初回チェックポイントは再生成しない。
+既存の専用環境変数とCAを設定した専用シェルで、次の読み取り専用確認だけを行う。
+
+```powershell
+node --import tsx scripts/db/native-logins.mjs verify --target .runtime/prod-target.json --project-ref ogfsjaisbhyeogsubtdr
+node --import tsx scripts/db/native-logins.mjs audit --target .runtime/prod-target.json --project-ref ogfsjaisbhyeogsubtdr
+```
+
+それぞれ成功してから次へ進む。auditでは元チェックポイント・履歴・既存カタログの一致と、
+追加した書き換えルール検査を確認する。失敗時は停止し、GRANTやチェックポイントを手修正しない。
+create・apply・activate-cronは再実行しない。Railwayのverify-runtimeは既存Start Commandで
+次回承認されたデプロイ時に実行されるため、この確認のための再デプロイは不要。

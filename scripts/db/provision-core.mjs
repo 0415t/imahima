@@ -17,6 +17,10 @@ export class ProvisionRefusal extends Error {
 export function requireCondition(condition, code) {
   if (!condition) throw new ProvisionRefusal(code);
 }
+export function requireSafePgOptions(env=process.env) {
+  // pg falls back to process.env even when a caller supplies an empty option.
+  requireCondition([env,process.env].every(source=>!source.PGOPTIONS), 'PGOPTIONS_FORBIDDEN');
+}
 export function safeFailure(error) {
   if (error instanceof ProvisionRefusal) return { status:'refused', code:error.code };
   return { status:'failed', code:'DATABASE_OR_EXECUTION_FAILURE',
@@ -53,6 +57,16 @@ export async function identity(client, target) {
 }
 
 export async function fingerprint(client, {excludeRoleNames=[],excludeMembershipOids=[]}={}) {
+  // Keep the original fingerprint bytes/checkpoints. The 41 migrations create
+  // no custom rewrite rules: reject them independently, including disabled rules.
+  const {rows:[{unexpected}]} = await client.query(`SELECT EXISTS(
+    SELECT 1 FROM pg_catalog.pg_rewrite w
+    JOIN pg_catalog.pg_class c ON c.oid=w.ev_class
+    JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+    WHERE (n.nspname IN ('public','supabase_migrations','imahima_provisioning') OR right(n.nspname,8)='_private')
+      AND NOT (c.relkind IN ('v','m') AND w.rulename='_RETURN' AND w.ev_type='1'
+        AND w.is_instead AND w.ev_enabled='O')) AS unexpected`);
+  requireCondition(!unexpected, 'UNEXPECTED_REWRITE_RULE');
   // Only the dedicated-LOGIN follow-up supplies exclusions, after verifying
   // exact new role attributes and membership edges. Bootstrap calls exclude none.
   const normalizedSql = `SELECT coalesce(jsonb_agg(e ORDER BY e->>0,(e->1)::text),'[]'::jsonb)::text AS catalog
@@ -85,6 +99,7 @@ async function readState(client, target, migrations, ledgerHash) {
     const shape = (await client.query(`SELECT c.relkind='r' AND NOT c.relrowsecurity
       AND c.relowner='postgres'::regrole
       AND NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid=c.oid AND NOT tgisinternal)
+      AND NOT EXISTS(SELECT 1 FROM pg_rewrite WHERE ev_class=c.oid)
       AND (SELECT count(*)=3 FROM pg_attribute a WHERE a.attrelid=c.oid AND NOT a.attisdropped
         AND ((a.attname IN ('version','name') AND a.atttypid='text'::regtype)
           OR (a.attname='statements' AND a.atttypid='text[]'::regtype)))
@@ -242,6 +257,10 @@ export async function runProvisioning(client, {mode,target,resume=false,onProgre
         await checkpoint(client,41);
       });
       return {status:'passed',mode,projectRef:target.projectRef,applied:41,cronActive:true};
+    }
+    if (state.count===41) {
+      const {rows:[{active}]}=await client.query("SELECT active FROM cron.job WHERE jobname='auto-expire-free-status'");
+      requireCondition(!active, 'APPLY_CRON_ALREADY_ACTIVE_USE_AUDIT');
     }
     requireCondition(!state.initialized || resume, 'EXPLICIT_RESUME_REQUIRED');
     if (!state.initialized) await initialize(client,target,ledgerHash);

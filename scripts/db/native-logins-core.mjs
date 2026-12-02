@@ -11,6 +11,33 @@ export const loginPairs=Object.freeze([
 ]);
 const names=loginPairs.map(pair=>pair.login);
 const digest=value=>createHash('sha256').update(typeof value==='string'?value:JSON.stringify(value)).digest('hex');
+// Independent contract for the final 41-migration schema, never derived from
+// the inspected role's grants. Include signatures so missing/extra overloads fail.
+const expectedExecute={
+  imahima_device_verifier:[
+    'push_private.open_device_generation(uuid,uuid,uuid,bigint,bytea)',
+    'push_private.register_device_v2(uuid,uuid,uuid,bigint,uuid,bigint,bytea,text,text,text)',
+    'push_private.fence_device_registration(uuid,uuid,uuid,bigint,uuid,bigint,bytea)',
+    'push_private.get_device_operation(uuid,uuid,uuid,bigint,uuid,bigint,bytea)',
+    'push_private.lock_device_verification_key(uuid)',
+    'push_private.issue_device_enrollment(bytea,uuid,uuid,uuid,bytea)',
+    'push_private.finish_device_enrollment(bytea,uuid,uuid,uuid,bytea)',
+    'push_private.issue_bounded_device_challenge(uuid,bigint,text,bytea)',
+    'push_private.auth_session_present(uuid,uuid)',
+    'push_private.confirm_auth_revocation(uuid,uuid,bigint,uuid,bigint,bytea)',
+    'push_private.begin_device_logout(uuid,uuid,uuid,bigint,uuid,bigint,bytea)',
+    'push_private.lookup_device_generation(uuid,uuid,uuid,bigint,bytea)',
+    'push_private.begin_device_session_logout(uuid,uuid,uuid,uuid,bigint,bytea)',
+    'push_private.extend_free_for_live_notification_session(uuid,uuid,uuid)',
+  ],
+  imahima_logout_recovery_verifier:[
+    'push_private.lock_device_verification_key(uuid)',
+    'push_private.issue_logout_recovery_challenge(uuid,bigint,text,uuid,bytea)',
+    'push_private.apply_logout_recovery(uuid,bigint,text,uuid,bytea)',
+    'push_private.issue_scoped_logout_recovery_challenge(uuid,bigint,text,uuid,bytea,bytea)',
+    'push_private.apply_scoped_logout_recovery(uuid,bigint,text,uuid,bytea,bytea)',
+  ],
+};
 
 export function validateNativeTarget(config,ref) {
   const target=validateHostedTarget(config,ref);
@@ -21,7 +48,7 @@ export function validateNativeTarget(config,ref) {
 export function validateSecrets(secrets) {
   for(const key of ['devicePassword','recoveryPassword','challengeSecret'])
     requireCondition(typeof secrets?.[key]==='string' && /^[a-f0-9]{64}$/.test(secrets[key]),'NATIVE_SECRETS_FORMAT');
-  requireCondition(new Set(Object.values(secrets)).size===3,'NATIVE_SECRETS_MUST_DIFFER');
+  requireCondition(new Set(['devicePassword','recoveryPassword','challengeSecret'].map(key=>secrets[key])).size===3,'NATIVE_SECRETS_MUST_DIFFER');
   return secrets;
 }
 export function generateSecrets() {
@@ -207,11 +234,15 @@ export async function verifyLoginConnections({connectLogin}) {
         await client.query(`SET LOCAL ROLE ${pair.verifier}`);
         const {rows:[{role}]}=await client.query('SELECT current_user::text AS role');
         requireCondition(role===pair.verifier,'NATIVE_SET_ROLE_FAILED');
-        const functions=(await client.query(`SELECT p.oid::regprocedure::text AS signature,
-          has_function_privilege(current_user,p.oid,'EXECUTE') AS actual,
-          has_function_privilege($1,p.oid,'EXECUTE') AS expected
-          FROM pg_proc p WHERE p.pronamespace='push_private'::regnamespace ORDER BY p.oid`,[pair.verifier])).rows;
-        requireCondition(functions.some(f=>f.actual) && functions.every(f=>f.actual===f.expected),'NATIVE_VERIFIER_EXECUTE');
+        const functions=(await client.query(`SELECT n.nspname||'.'||p.proname||'('||
+          replace(pg_catalog.oidvectortypes(p.proargtypes),' ','')||')' AS signature
+          FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+          WHERE (n.nspname='public' OR right(n.nspname,8)='_private')
+            AND has_function_privilege(current_user,p.oid,'EXECUTE')`)).rows;
+        const actual=new Set(functions.map(f=>f.signature));
+        const expected=expectedExecute[pair.verifier];
+        requireCondition(actual.size===expected.length && expected.every(signature=>actual.has(signature)),
+          'NATIVE_VERIFIER_EXECUTE');
       } finally { await client.query('ROLLBACK'); }
     } finally { await session.close(); }
   }

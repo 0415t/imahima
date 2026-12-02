@@ -37,7 +37,7 @@ class MemoryDB{
   if(command==='ROLLBACK'){if(this.saved)this.db.state=this.saved;this.saved=null;return{rows:[]};}
   if(command==='COMMIT'){if(this.fail==='COMMIT')throw Error('Commit failed');this.saved=null;return{rows:[]};}
   if(text.startsWith('select name,statements'))return{rows:this.state.history.filter(r=>r.version===args[0])};
-  if(text.startsWith('insert into supabase_migrations.schema_migrations')){if(this.fail==='history')throw Error('History insert failed');this.state.history.push({version:args[0],name:args[1],statements:args[2]});}
+  if(text.startsWith('insert into supabase_migrations.schema_migrations')){if(this.fail==='history')throw Error('History insert failed');this.state.history.push({version:args[0],name:args[1],statements:args[2]});return{rows:[],rowCount:1};}
   if(/create schema issue35_verification/i.test(text))this.state.marker=true;
   if(/alter default privileges/i.test(text))this.state.defaults=true;
   if(/create table demo/i.test(text))this.state.objects.push('demo');

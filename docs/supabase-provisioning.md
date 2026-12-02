@@ -17,6 +17,19 @@
 - `audit`: 読み取り専用トランザクションで全41本/カタログ/空状態を確認。
 - `activate-cron`: 完了状態を監査してからcronだけを有効化し、指紋を更新。
 
+cron有効化後の`apply --resume`は`APPLY_CRON_ALREADY_ACTIVE_USE_AUDIT`で拒否する。
+cronを停止したり再適用したりせず、`audit`（専用LOGIN作成後は専用LOGINの`audit`）を使う。
+完了済み・cron停止中の`apply --resume`は引き続き再適用なしで終了する。
+
+HTTPS証明書検証を無効にする`NODE_TLS_REJECT_UNAUTHORIZED=0`と、空でない`PGOPTIONS`は
+接続前に拒否する。値を表示せず、実行専用シェルからこれらの設定を削除して実行する。
+その他の既存`PG*`を接続先として使用することはない。
+
+書き換えルールはチェックポイントと独立して検査する。対象スキーマのカスタムルールは
+無効状態を含め`UNEXPECTED_REWRITE_RULE`で拒否する（履歴テーブルは形状検査でも拒否）。
+ビューの標準`_RETURN`ルール以外は41本に存在しないため、既存の指紋SQL・ハッシュ形式は維持する。
+既存チェックポイントの更新や作り直しは不要。
+
 事前確認/監査でもセッション設定とセッションadvisory lockを使うが、DBデータ・永続設定は変更しない。
 専用LOGIN、Railway変数、Auth/SMTP、Push設定は作成・変更しない。
 

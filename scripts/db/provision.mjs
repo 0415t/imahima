@@ -1,11 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import pg from 'pg';
-import { requireCondition, validateHostedTarget, runProvisioning, safeFailure } from './provision-core.mjs';
+import { requireCondition, requireSafePgOptions, validateHostedTarget, runProvisioning, safeFailure } from './provision-core.mjs';
 
 export async function main(args=process.argv.slice(2),env=process.env) {
   const [mode,...rest]=args;
   requireCondition(['preflight','apply','audit','activate-cron'].includes(mode),'INVALID_MODE');
+  requireCondition(env.NODE_TLS_REJECT_UNAUTHORIZED!=='0' && process.env.NODE_TLS_REJECT_UNAUTHORIZED!=='0',
+    'TLS_OVERRIDE_FORBIDDEN');
+  requireSafePgOptions(env);
   const options={};
   for(let i=0;i<rest.length;i++) {
     const key=rest[i];

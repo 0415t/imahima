@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import pg from 'pg';
 import { createStack,waitFor } from './helpers/issue36-stack.mjs';
 import { identity,fingerprint,runProvisioning,safeFailure,developmentRef,lockKey } from '../scripts/db/provision-core.mjs';
-import { productionRef,productionSystemIdentifier,loginPairs,validateNativeTarget,generateSecrets,
+import { productionRef,productionSystemIdentifier,loginPairs,validateNativeTarget,generateSecrets,validateSecrets,
   nativePreflight,createNativeLogins,auditNativeLogins,verifyLoginConnections } from '../scripts/db/native-logins-core.mjs';
 import { writePrivateJson,runtimeValues,runtimeCaPath,validateRuntimeEnvironment } from '../scripts/db/native-login-settings.mjs';
 import { poolSession,main } from '../scripts/db/native-logins.mjs';
@@ -34,8 +34,22 @@ test('native Hosted gate pins production identity and session pooler before conn
   globalThis.fetch=async()=>{called=true;throw Error('No network permitted');};
   try {
     await assert.rejects(main(['preflight','--target',file,'--project-ref',developmentRef],{}));
+    for(const env of [{PGOPTIONS:'-c default_transaction_read_only=on'},{NODE_TLS_REJECT_UNAUTHORIZED:'0'}]) {
+      const code=env.PGOPTIONS?'PGOPTIONS_FORBIDDEN':'NATIVE_TLS_OVERRIDE_FORBIDDEN';
+      await assert.rejects(main(['verify-runtime'],env),error=>error.safeReport?.code===code);
+    }
     assert.equal(called,false);
   } finally { globalThis.fetch=previous;await rm(directory,{recursive:true,force:true}); }
+});
+
+test('required secrets must differ even when extra JSON fields are present',()=>{
+  const secrets={devicePassword:'a'.repeat(64),recoveryPassword:'b'.repeat(64),challengeSecret:'c'.repeat(64)};
+  assert.equal(validateSecrets(secrets),secrets);
+  assert.equal(validateSecrets({...secrets,extra:'metadata'}).extra,'metadata');
+  for(const key of ['recoveryPassword','challengeSecret']) {
+    assert.throws(()=>validateSecrets({...secrets,[key]:secrets.devicePassword,extra:'d'.repeat(64)}),
+      rejected('NATIVE_SECRETS_MUST_DIFFER'));
+  }
 });
 
 test('native LOGIN follow-up: atomic creation, preserved bootstrap, real TLS and privilege audit', {timeout:600000},async t=>{
@@ -136,6 +150,30 @@ test('native LOGIN follow-up: atomic creation, preserved bootstrap, real TLS and
       await assert.rejects(verifyLoginConnections({connectLogin:async()=>({
         client:{connection:{stream:{encrypted:false,authorized:false}}},close:async()=>{},
       })}),rejected('NATIVE_TLS_NOT_VERIFIED'));
+    });
+
+    await t.test('runtime verification independently rejects missing, revoked and extra RPC signatures for BOTH roles',async()=>{
+      const verify=()=>verifyLoginConnections({connectLogin:pair=>poolSession(localUrl(pair))});
+      for(const [pair,signature] of [
+        [loginPairs[0],'push_private.open_device_generation(uuid,uuid,uuid,bigint,bytea)'],
+        [loginPairs[1],'push_private.apply_scoped_logout_recovery(uuid,bigint,text,uuid,bytea,bytea)'],
+      ]) {
+        await admin.query(`REVOKE EXECUTE ON FUNCTION ${signature} FROM ${pair.verifier}`);
+        try { await assert.rejects(verify(),rejected('NATIVE_VERIFIER_EXECUTE')); }
+        finally { await admin.query(`GRANT EXECUTE ON FUNCTION ${signature} TO ${pair.verifier}`); }
+        const oldName=signature.slice('push_private.'.length,signature.indexOf('('));
+        await admin.query(`ALTER FUNCTION ${signature} RENAME TO audit_renamed_rpc`);
+        try { await assert.rejects(verify(),rejected('NATIVE_VERIFIER_EXECUTE')); }
+        finally { await admin.query(`ALTER FUNCTION ${signature.replace(oldName,'audit_renamed_rpc')} RENAME TO ${oldName}`); }
+        await admin.query("CREATE FUNCTION push_private.audit_extra_rpc() RETURNS integer LANGUAGE sql AS 'SELECT 1'");
+        try {
+          await admin.query(`REVOKE ALL ON FUNCTION push_private.audit_extra_rpc() FROM PUBLIC,anon,authenticated,service_role;
+            GRANT EXECUTE ON FUNCTION push_private.audit_extra_rpc() TO ${pair.verifier}`);
+          await assert.rejects(verify(),rejected('NATIVE_VERIFIER_EXECUTE'));
+        } finally { await admin.query('DROP FUNCTION push_private.audit_extra_rpc()'); }
+        assert.equal((await verify()).status,'passed');
+      }
+      assert.equal((await auditNativeLogins(admin,{target,receipt})).status,'passed');
     });
 
     await t.test('wrong CA and wrong server name fail real TLS handshakes',async()=>{
