@@ -11,6 +11,15 @@ const auditPath = '/api/_ip-audit';
 const recoveryPath = '/api/device-recovery/recovery/challenge';
 const ensure = (condition, code) => { if (!condition) throw Error(code); };
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+// Only locally constructed names and booleans may reach diagnostic output.
+// Never attach the response, IPs, headers, tokens, or comparison tags.
+const observationDiagnostics = new WeakMap();
+function checkObservation(code, caseName, checks) {
+  if (Object.values(checks).every(Boolean)) return;
+  const error = Error(code);
+  observationDiagnostics.set(error, { case: caseName, checks });
+  throw error;
+}
 
 // Direct HTTPS only, no redirects, URL/CLI credentials, proxy env, or verbose errors.
 export function transport(token, family, protocol = 'h1', drivers = { request, connect }) {
@@ -67,28 +76,38 @@ export function transport(token, family, protocol = 'h1', drivers = { request, c
 
 export async function observe(send, expectedIp, active) {
   const cases = [
-    [[], undefined],
-    [['X-Real-IP', '203.0.113.7'], '203.0.113.7'],
-    [['X-Real-IP', '2001:db8::7'], '2001:db8::7'],
-    [['x-ReAl-Ip', '203.0.113.7'], '203.0.113.7'],
-    [['X-Real-IP', '203.0.113.7', 'x-real-ip', '198.51.100.8'], '203.0.113.7'],
-    [['X-Real-IP', '203.0.113.7, 198.51.100.8'], '203.0.113.7'],
-    [['X-Real-IP', 'not-an-ip'], undefined],
-    [['X-Forwarded-For', '203.0.113.7', 'Forwarded', 'for=203.0.113.7',
+    ['baseline', [], undefined],
+    ['forged-ipv4', ['X-Real-IP', '203.0.113.7'], '203.0.113.7'],
+    ['forged-ipv6', ['X-Real-IP', '2001:db8::7'], '2001:db8::7'],
+    ['mixed-case', ['x-ReAl-Ip', '203.0.113.7'], '203.0.113.7'],
+    ['duplicate-headers', ['X-Real-IP', '203.0.113.7', 'x-real-ip', '198.51.100.8'], '203.0.113.7'],
+    ['comma-list', ['X-Real-IP', '203.0.113.7, 198.51.100.8'], '203.0.113.7'],
+    ['malformed-ip', ['X-Real-IP', 'not-an-ip'], undefined],
+    ['other-forwarding-headers', ['X-Forwarded-For', '203.0.113.7', 'Forwarded', 'for=203.0.113.7',
       'CF-Connecting-IP', '203.0.113.7', 'X-Forwarded-Proto', 'http'], '203.0.113.7'],
   ];
   let baseline;
   let rejected = 0;
-  for (const [headers, sentIp] of cases) {
+  for (const [caseName, headers, sentIp] of cases) {
     const result = await send(auditPath, { expectedIp, ...(sentIp ? { sentIp } : {}) }, headers);
     // Edge refusal is recorded separately; it is never proof of overwrite.
     if ([400, 403, 431].includes(result.status) && headers.length) { rejected++; continue; }
-    ensure(result.status === 200, 'OBSERVATION_UNAVAILABLE');
+    checkObservation('OBSERVATION_UNAVAILABLE', caseName, { responseOk: result.status === 200 });
     const row = result.body;
-    ensure(row.active === active && row.headerOccurrences === 1 && row.headerFamily > 0 &&
-      row.expectedMatch && row.candidateMatch && row.sentMatch !== true, 'HEADER_SAFETY_CHECK_FAILED');
-    if (active) ensure(row.selectedMatch && row.selectedTag === row.sourceTag, 'ACTIVE_POLICY_MISMATCH');
-    if (baseline) ensure(row.instance === baseline.instance && row.sourceTag === baseline.sourceTag, 'SOURCE_OR_INSTANCE_CHANGED');
+    checkObservation('HEADER_SAFETY_CHECK_FAILED', caseName, {
+      activeMatches: row.active === active,
+      singleHeader: row.headerOccurrences === 1,
+      validIp: row.headerFamily > 0,
+      expectedMatch: Boolean(row.expectedMatch),
+      candidateMatch: Boolean(row.candidateMatch),
+      sentIpNotAccepted: row.sentMatch !== true,
+    });
+    if (active) checkObservation('ACTIVE_POLICY_MISMATCH', caseName, {
+      selectedMatch: Boolean(row.selectedMatch), selectedTagMatches: row.selectedTag === row.sourceTag,
+    });
+    if (baseline) checkObservation('SOURCE_OR_INSTANCE_CHANGED', caseName, {
+      sameInstance: row.instance === baseline.instance, sameSource: row.sourceTag === baseline.sourceTag,
+    });
     else baseline = row;
   }
   ensure(baseline, 'NO_BASELINE');
@@ -173,6 +192,6 @@ export async function main(args = process.argv.slice(2), env = process.env) {
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   main().then(result => { stdout.write(JSON.stringify(result) + '\n'); if (result.status !== 'passed') process.exitCode = 2; }, error => {
     const code = /^[A-Z_]+$/.test(error?.message ?? '') ? error.message : 'IP_AUDIT_CHECK_FAILED_STOP';
-    process.stderr.write(JSON.stringify({ status: 'failed', code }) + '\n'); process.exitCode = 1;
+    process.stderr.write(JSON.stringify({ status: 'failed', code, ...observationDiagnostics.get(error) }) + '\n'); process.exitCode = 1;
   });
 }
