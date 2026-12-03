@@ -18,7 +18,7 @@ describe('POST /profiles/me/is-free/toggle', () => {
 
   it('health returns fresh server time without cache reuse', async () => {
     const before = Date.now();
-    const response = await fetch(new URL('/health?clockNonce=test', endpoint));
+    const response = await fetch(new URL('/api/health?clockNonce=test', endpoint));
     const after = Date.now();
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('cache-control'), 'no-store');
@@ -60,7 +60,7 @@ describe('POST /profiles/me/is-free/toggle', () => {
 
     const address = server.address();
     assert.ok(address && typeof address !== 'string');
-    endpoint = `http://127.0.0.1:${address.port}/profiles/me/is-free/toggle`;
+    endpoint = `http://127.0.0.1:${address.port}/api/profiles/me/is-free/toggle`;
   });
 
   afterEach(async () => {
@@ -184,7 +184,7 @@ describe('PUT /profiles/me/is-free', () => {
 
     const address = server.address();
     assert.ok(address && typeof address !== 'string');
-    endpoint = `http://127.0.0.1:${address.port}/profiles/me/is-free`;
+    endpoint = `http://127.0.0.1:${address.port}/api/profiles/me/is-free`;
   });
 
   afterEach(async () => {
@@ -505,7 +505,7 @@ describe('POST /profiles/me/is-free/extend', () => {
 
     const address = server.address();
     assert.ok(address && typeof address !== 'string');
-    endpoint = `http://127.0.0.1:${address.port}/profiles/me/is-free/extend`;
+    endpoint = `http://127.0.0.1:${address.port}/api/profiles/me/is-free/extend`;
   });
 
   afterEach(async () => {

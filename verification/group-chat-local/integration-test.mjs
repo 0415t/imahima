@@ -45,7 +45,7 @@ let status;
 const api = (user, route, method = 'GET', body) => request('http://127.0.0.1:56331', route, method, body, user ? sessions[user].access_token : undefined);
 const direct = (user, route, method = 'GET', body) => request('http://127.0.0.1:56321', route, method, body, sessions[user].access_token, 'direct-user');
 async function send(user, room, body = 'Local integration text', id = randomUUID()) {
-  const result = await api(user, `/groups/${room}/messages`, 'POST', { body, client_message_id: id });
+  const result = await api(user, `/api/groups/${room}/messages`, 'POST', { body, client_message_id: id });
   if ([200, 201].includes(result.status)) published.set(result.data.message.id, { room_id: room, sender_id: report.data.users[user], client_message_id: id, created_at: result.data.message.created_at });
   return { ...result, clientId: id };
 }
@@ -81,7 +81,7 @@ async function positive(entry, message, type = 'created') { await until(() => re
 function live(entries) { for (const entry of entries) { assert.equal(entry.channel.state, 'joined'); assert.equal(entry.client.realtime.isConnected(), true); } }
 async function leaveProof(aChannel, bEntries, cEntries, iteration) {
   live(bEntries); live(cEntries);
-  const left = await api('B', `/groups/${firstRoom}/members/me`, 'DELETE'); assert.equal(left.status, 204);
+  const left = await api('B', `/api/groups/${firstRoom}/members/me`, 'DELETE'); assert.equal(left.status, 204);
   const { rows: [barrier] } = await db.query('select clock_timestamp() as acknowledged_db_time, exists(select 1 from public.room_members where room_id=$1 and user_id=$2) as member', [firstRoom, report.data.users.B]);
   assert.equal(barrier.member, false);
   const record = { iteration, exit_http: 204, exit_ack_at: new Date().toISOString(), db_confirmed_at: barrier.acknowledged_db_time.toISOString(), samples: [] }; report.barriers.push(record);
@@ -147,11 +147,11 @@ try {
   assert.equal(Object.keys(sessions).length, 3);
   phase = 'group-setup';
   await test('create two local rooms; A/B in first, A only in second, C outside', async () => {
-    const first = await api('A', '/groups', 'POST', { name: `Chat integration ${run}` }); assert.equal(first.status, 201);
+    const first = await api('A', '/api/groups', 'POST', { name: `Chat integration ${run}` }); assert.equal(first.status, 201);
     firstRoom = first.data.group.id; invitation = first.data.invite_code; report.data.rooms.push(firstRoom); save();
-    const second = await api('A', '/groups', 'POST', { name: `Chat other-room ${run}` }); assert.equal(second.status, 201);
+    const second = await api('A', '/api/groups', 'POST', { name: `Chat other-room ${run}` }); assert.equal(second.status, 201);
     secondRoom = second.data.group.id; report.data.rooms.push(secondRoom); save();
-    assert.equal((await api('B', '/groups/join', 'POST', { invite_code: invitation })).status, 201);
+    assert.equal((await api('B', '/api/groups/join', 'POST', { invite_code: invitation })).status, 201);
   });
   assert.ok(firstRoom && secondRoom);
   phase = 'realtime-subscribe';
@@ -165,7 +165,7 @@ try {
   });
   phase = 'api-contracts';
   await test('all four API routes reject missing and invalid JWT', async () => {
-    for (const [route, method] of [[`/groups/${firstRoom}/messages`,'POST'],[`/groups/${firstRoom}/messages`,'GET'],[`/groups/${firstRoom}/messages/${randomUUID()}`,'DELETE'],[`/groups/${firstRoom}/message-events`,'GET']]) {
+    for (const [route, method] of [[`/api/groups/${firstRoom}/messages`,'POST'],[`/api/groups/${firstRoom}/messages`,'GET'],[`/api/groups/${firstRoom}/messages/${randomUUID()}`,'DELETE'],[`/api/groups/${firstRoom}/message-events`,'GET']]) {
       assert.equal((await api(null, route, method)).status, 401);
       assert.equal((await request('http://127.0.0.1:56331', route, method, undefined, 'invalid.jwt')).status, 401);
     }
@@ -173,7 +173,7 @@ try {
   let initial;
   await test('normal send derives sender from verified JWT; spoofed sender rejected', async () => {
     initial = await send('A', firstRoom); assert.equal(initial.status, 201); assert.equal(initial.data.message.sender.id, report.data.users.A);
-    assert.equal((await api('A', `/groups/${firstRoom}/messages`, 'POST', { body: 'forgery', client_message_id: randomUUID(), sender_id: report.data.users.B })).status, 400);
+    assert.equal((await api('A', `/api/groups/${firstRoom}/messages`, 'POST', { body: 'forgery', client_message_id: randomUUID(), sender_id: report.data.users.B })).status, 400);
   });
   if (realtimeReady) await test('members receive INSERT; C filtered/unfiltered receives none', async () => {
     await positive(aFirst, initial.data.message.id); await positive(bFirst, initial.data.message.id); await positive(bAll, initial.data.message.id);
@@ -184,8 +184,8 @@ try {
     assert.equal((await send('A', firstRoom, 'different', initial.clientId)).status, 409);
   });
   await test('other sender delete 403; owner soft delete; deleted replay remains NULL', async () => {
-    assert.equal((await api('B', `/groups/${firstRoom}/messages/${initial.data.message.id}`, 'DELETE')).status, 403);
-    const removed = await api('A', `/groups/${firstRoom}/messages/${initial.data.message.id}`, 'DELETE'); assert.equal(removed.status, 200); assert.equal(removed.data.message.body, null);
+    assert.equal((await api('B', `/api/groups/${firstRoom}/messages/${initial.data.message.id}`, 'DELETE')).status, 403);
+    const removed = await api('A', `/api/groups/${firstRoom}/messages/${initial.data.message.id}`, 'DELETE'); assert.equal(removed.status, 200); assert.equal(removed.data.message.body, null);
     const replay = await send('A', firstRoom, 'Local integration text', initial.clientId); assert.equal(replay.status, 200); assert.equal(replay.data.message.body, null);
     if (realtimeReady) { await positive(aFirst, initial.data.message.id, 'deleted'); await positive(bFirst, initial.data.message.id, 'deleted'); }
   });
@@ -195,13 +195,13 @@ try {
   });
   await test('nonmember C denied send/history/delete/delta', async () => {
     assert.equal((await send('C', firstRoom)).status, 404);
-    for (const suffix of ['messages','message-events']) assert.equal((await api('C', `/groups/${firstRoom}/${suffix}`)).status, 404);
-    assert.equal((await api('C', `/groups/${firstRoom}/messages/${initial.data.message.id}`, 'DELETE')).status, 404);
+    for (const suffix of ['messages','message-events']) assert.equal((await api('C', `/api/groups/${firstRoom}/${suffix}`)).status, 404);
+    assert.equal((await api('C', `/api/groups/${firstRoom}/messages/${initial.data.message.id}`, 'DELETE')).status, 404);
   });
   await test('history returns tombstones; event pagination returns current deleted state', async () => {
-    const history = await api('B', `/groups/${firstRoom}/messages`); assert.equal(history.status, 200); assert.equal(history.data.messages.find(m => m.id === initial.data.message.id).body, null);
+    const history = await api('B', `/api/groups/${firstRoom}/messages`); assert.equal(history.status, 200); assert.equal(history.data.messages.find(m => m.id === initial.data.message.id).body, null);
     let cursor, pages = 0, found = false;
-    do { const r = await api('B', `/groups/${firstRoom}/message-events?limit=1${cursor ? '&cursor='+cursor : '&after_event_seq=0'}`); assert.equal(r.status, 200); pages++; const m = r.data.messages.find(m => m.id === initial.data.message.id); if (m) { assert.equal(m.body, null); found = true; } cursor = r.data.next_cursor; } while (cursor && pages < 20);
+    do { const r = await api('B', `/api/groups/${firstRoom}/message-events?limit=1${cursor ? '&cursor='+cursor : '&after_event_seq=0'}`); assert.equal(r.status, 200); pages++; const m = r.data.messages.find(m => m.id === initial.data.message.id); if (m) { assert.equal(m.body, null); found = true; } cursor = r.data.next_cursor; } while (cursor && pages < 20);
     assert.ok(found && pages >= 2 && !cursor);
   });
   await test('real user JWT cannot read messages or execute management RPCs directly', async () => {
@@ -217,7 +217,7 @@ try {
   });
   await test('PostgREST HTTP 200 with RPC JSON 404 maps to Express HTTP 404', async () => {
     const rpc = await request(status.API_URL, '/rest/v1/rpc/chat_list_messages', 'POST', { p_actor:report.data.users.C,p_room_id:firstRoom }, status.SERVICE_ROLE_KEY, 'direct-service-read');
-    assert.equal(rpc.status, 200); assert.equal(rpc.data.status, 404); assert.equal((await api('C', `/groups/${firstRoom}/messages`)).status, 404);
+    assert.equal(rpc.status, 200); assert.equal(rpc.data.status, 404); assert.equal((await api('C', `/api/groups/${firstRoom}/messages`)).status, 404);
     return { postgrest_http: 200, rpc_json: 404, express_http: 404 };
   });
   phase = 'quota';
@@ -236,18 +236,18 @@ try {
     phase='realtime-authorization';
     await test('JWT refresh while member preserves authorized delivery',async()=>{await renew('B',bClient);const r=await send('A',firstRoom);assert.equal(r.status,201);await positive(aFirst,r.data.message.id);await positive(bFirst,r.data.message.id);});
     await test('exit cycle 1: retained B sockets reject three post-commit events',()=>leaveProof(aFirst,[bFirst,bAll,bOther],[cFirst,cAll],1));
-    await test('departed B denied all API operations',async()=>{assert.equal((await send('B',firstRoom)).status,404);for(const s of ['messages','message-events'])assert.equal((await api('B',`/groups/${firstRoom}/${s}`)).status,404);assert.equal((await api('B',`/groups/${firstRoom}/messages/${initial.data.message.id}`,'DELETE')).status,404);});
+    await test('departed B denied all API operations',async()=>{assert.equal((await send('B',firstRoom)).status,404);for(const s of ['messages','message-events'])assert.equal((await api('B',`/api/groups/${firstRoom}/${s}`)).status,404);assert.equal((await api('B',`/api/groups/${firstRoom}/messages/${initial.data.message.id}`,'DELETE')).status,404);});
     await test('JWT refresh after exit does not restore event access',async()=>{await renew('B',bClient);const r=await send('A',firstRoom);assert.equal(r.status,201);await positive(aFirst,r.data.message.id);await sleep(2000);live([bFirst,bAll,bOther]);assert.ok([bFirst,bAll,bOther].every(e=>!received(e,r.data.message.id)));});
     await test('fresh connection after exit cannot receive room or unfiltered events',async()=>{await retire(bClient);bClient=await realtimeClient('B');bFirst=await subscribe(bClient,'B','reconnected-first',firstRoom);bAll=await subscribe(bClient,'B','reconnected-all');bOther=await subscribe(bClient,'B','reconnected-other',secondRoom);const r=await send('A',firstRoom);assert.equal(r.status,201);await positive(aFirst,r.data.message.id);await sleep(2000);live([bFirst,bAll,bOther]);assert.ok([bFirst,bAll,bOther].every(e=>!received(e,r.data.message.id)));});
-    await test('rejoin restores all history and live delivery without widening RLS',async()=>{assert.equal((await api('B','/groups/join','POST',{invite_code:invitation})).status,201);const h=await api('B',`/groups/${firstRoom}/messages`);assert.equal(h.status,200);assert.ok(h.data.messages.some(m=>m.id===initial.data.message.id&&m.body===null));const r=await send('A',firstRoom);assert.equal(r.status,201);await positive(aFirst,r.data.message.id);await positive(bFirst,r.data.message.id);await positive(bAll,r.data.message.id);});
+    await test('rejoin restores all history and live delivery without widening RLS',async()=>{assert.equal((await api('B','/api/groups/join','POST',{invite_code:invitation})).status,201);const h=await api('B',`/api/groups/${firstRoom}/messages`);assert.equal(h.status,200);assert.ok(h.data.messages.some(m=>m.id===initial.data.message.id&&m.body===null));const r=await send('A',firstRoom);assert.equal(r.status,201);await positive(aFirst,r.data.message.id);await positive(bFirst,r.data.message.id);await positive(bAll,r.data.message.id);});
     await test('exit cycle 2: retained B sockets reject three new post-commit events',()=>leaveProof(aFirst,[bFirst,bAll,bOther],[cFirst,cAll],2));
     phase='delta-recovery';
     await test('missed create/delete events recovered by paginated DB delta and reconnect',async()=>{
-      assert.equal((await api('B','/groups/join','POST',{invite_code:invitation})).status,201);
-      const before=await api('B',`/groups/${firstRoom}/message-events?after_event_seq=0&limit=100`);assert.equal(before.status,200);assert.equal(before.data.has_more,false);const checkpoint=before.data.next_after_event_seq;
-      await retire(bClient);const lost=await send('B',firstRoom);assert.equal(lost.status,201);const stale={...lost.data.message};assert.equal((await api('B',`/groups/${firstRoom}/messages/${stale.id}`,'DELETE')).status,200);
+      assert.equal((await api('B','/api/groups/join','POST',{invite_code:invitation})).status,201);
+      const before=await api('B',`/api/groups/${firstRoom}/message-events?after_event_seq=0&limit=100`);assert.equal(before.status,200);assert.equal(before.data.has_more,false);const checkpoint=before.data.next_after_event_seq;
+      await retire(bClient);const lost=await send('B',firstRoom);assert.equal(lost.status,201);const stale={...lost.data.message};assert.equal((await api('B',`/api/groups/${firstRoom}/messages/${stale.id}`,'DELETE')).status,200);
       await positive(aFirst,stale.id,'deleted');let cursor,pages=0,restored=stale;const seen=[];
-      do{const r=await api('B',`/groups/${firstRoom}/message-events?limit=1${cursor?'&cursor='+cursor:'&after_event_seq='+checkpoint}`);assert.equal(r.status,200);pages++;seen.push(...r.data.events);for(const m of r.data.messages)if(m.id===stale.id&&BigInt(m.last_event_seq)>=BigInt(restored.last_event_seq))restored=m;cursor=r.data.next_cursor;}while(cursor&&pages<10);
+      do{const r=await api('B',`/api/groups/${firstRoom}/message-events?limit=1${cursor?'&cursor='+cursor:'&after_event_seq='+checkpoint}`);assert.equal(r.status,200);pages++;seen.push(...r.data.events);for(const m of r.data.messages)if(m.id===stale.id&&BigInt(m.last_event_seq)>=BigInt(restored.last_event_seq))restored=m;cursor=r.data.next_cursor;}while(cursor&&pages<10);
       assert.equal(pages,2);assert.deepEqual(seen.map(e=>e.type),['created','deleted']);assert.equal(restored.body,null);assert.ok(restored.deleted_at);
       bClient=await realtimeClient('B');bFirst=await subscribe(bClient,'B','recovered-first',firstRoom);bAll=await subscribe(bClient,'B','recovered-all');
       const control=await send('B',firstRoom);assert.equal(control.status,201);await positive(aFirst,control.data.message.id);await positive(bFirst,control.data.message.id);

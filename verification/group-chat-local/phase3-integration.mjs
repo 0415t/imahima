@@ -95,7 +95,7 @@ async function main() {
     const join = await admin.rpc('group_mvp_execute', { p_operation: 'join', p_actor: report.users.B, p_args: { invite_code: r.data.data.invite_code } });
     assert.equal(join.data.status, 201); return id;
   }
-  const send = (r, id = randomUUID()) => api('A', `/groups/${r}/messages`, 'POST', { body: 'phase3 verification', client_message_id: id });
+  const send = (r, id = randomUUID()) => api('A', `/api/groups/${r}/messages`, 'POST', { body: 'phase3 verification', client_message_id: id });
   async function hold(fn, args) {
     assert.ok(['chat_delete_message', 'chat_list_messages', 'group_mvp_execute'].includes(fn));
     await blocker.query('begin'); await blocker.query('set local role service_role');
@@ -128,10 +128,10 @@ async function main() {
     assert.equal((await admin.auth.getUser(shortToken)).error, null); report.jwt_expiry_epoch = claims.exp;
   });
   await test('SDK receives injected Auth 503 and Express returns safe 503', 'fault-injected-transport', async () => {
-    fault = 'auth-503'; const r = await api('A', `/groups/${mainRoom}/messages`); assert.equal(r.status, 503); assert.equal(r.data.code, 'CHAT_UNAVAILABLE'); fault = '';
+    fault = 'auth-503'; const r = await api('A', `/api/groups/${mainRoom}/messages`); assert.equal(r.status, 503); assert.equal(r.data.code, 'CHAT_UNAVAILABLE'); fault = '';
   });
   await test('Auth response stall ends at five seconds with 503', 'fault-injected-transport', async () => {
-    fault = 'auth-hang'; const start = performance.now(); const r = await api('A', `/groups/${mainRoom}/messages`);
+    fault = 'auth-hang'; const start = performance.now(); const r = await api('A', `/api/groups/${mainRoom}/messages`);
     assert.equal(r.status, 503); assert.ok(performance.now() - start >= 4500); fault = '';
   });
   await test('PostgREST stall ends at eight seconds; same ID retry saves one message', 'real-auth-fault-injected-rest', async () => {
@@ -139,44 +139,44 @@ async function main() {
     assert.equal((await send(mainRoom, id)).status, 201); assert.equal((await send(mainRoom, id)).status, 200);
   });
   await test('PostgREST connection failure becomes 503', 'real-auth-fault-injected-rest', async () => {
-    fault = 'rest-disconnect'; assert.equal((await api('A', `/groups/${mainRoom}/messages`)).status, 503); fault = '';
+    fault = 'rest-disconnect'; assert.equal((await api('A', `/api/groups/${mainRoom}/messages`)).status, 503); fault = '';
   });
   await test('twenty-second HTTP deadline wins over individually valid slow stages', 'real-stack-delayed-transport', async () => {
-    fault = 'all-slow'; const start = performance.now(); const r = await api('A', '/groups', 'POST', { name: run });
+    fault = 'all-slow'; const start = performance.now(); const r = await api('A', '/api/groups', 'POST', { name: run });
     assert.equal(r.status, 503); assert.ok(performance.now() - start >= 19000); assert.ok(performance.now() - start < 24000); fault = '';
   });
   await test('delete holds room lock before leave; tombstone and one delete event survive', 'real-db-and-http', async () => {
     const r = await room(), sent = await send(r); assert.equal(sent.status, 201); const id = sent.data.message.id;
     assert.equal((await hold('chat_delete_message', [report.users.A, r, id])).status, 200);
-    const leaving = api('A', `/groups/${r}/members/me`, 'DELETE'); await waitBlocked(); await release(); assert.equal((await leaving).status, 204);
-    const history = await api('B', `/groups/${r}/messages`); assert.equal(history.data.messages[0].body, null);
+    const leaving = api('A', `/api/groups/${r}/members/me`, 'DELETE'); await waitBlocked(); await release(); assert.equal((await leaving).status, 204);
+    const history = await api('B', `/api/groups/${r}/messages`); assert.equal(history.data.messages[0].body, null);
     const { rows: [count] } = await db.query("select count(*)::int as n from public.room_message_events where message_id=$1 and event_type='deleted'", [id]); assert.equal(count.n, 1);
   });
   await test('leave holds room lock before delete; delete returns 404 and body remains', 'real-db-and-http', async () => {
     const r = await room(), sent = await send(r); assert.equal(sent.status, 201); const id = sent.data.message.id;
     assert.equal((await hold('group_mvp_execute', ['leave', report.users.A, { room_id: r }])).status, 204);
-    const deleting = api('A', `/groups/${r}/messages/${id}`, 'DELETE'); await waitBlocked(); await release(); assert.equal((await deleting).status, 404);
+    const deleting = api('A', `/api/groups/${r}/messages/${id}`, 'DELETE'); await waitBlocked(); await release(); assert.equal((await deleting).status, 404);
     const { rows: [m] } = await db.query('select body is not null as retained, deleted_at is null as undeleted from public.messages where id=$1', [id]); assert.ok(m.retained && m.undeleted);
   });
   await test('history read lock precedes delete; fresh history returns newer tombstone', 'real-db-and-http', async () => {
     const r = await room(), sent = await send(r); assert.equal(sent.status, 201); const id = sent.data.message.id;
     const snapshot = await hold('chat_list_messages', [report.users.A, r]);
-    const deleting = api('A', `/groups/${r}/messages/${id}`, 'DELETE'); await waitBlocked(); await release(); assert.equal((await deleting).status, 200);
-    const history = await api('A', `/groups/${r}/messages`); assert.equal(history.data.messages[0].body, null);
+    const deleting = api('A', `/api/groups/${r}/messages/${id}`, 'DELETE'); await waitBlocked(); await release(); assert.equal((await deleting).status, 200);
+    const history = await api('A', `/api/groups/${r}/messages`); assert.equal(history.data.messages[0].body, null);
     assert.ok(BigInt(history.data.messages[0].last_event_seq) > BigInt(snapshot.data.messages[0].last_event_seq));
   });
   await test('history read lock precedes leave; later history and events reject departed user', 'real-db-and-http', async () => {
     const r = await room(); assert.equal((await send(r)).status, 201);
     assert.equal((await hold('chat_list_messages', [report.users.A, r])).status, 200);
-    const leaving = api('A', `/groups/${r}/members/me`, 'DELETE'); await waitBlocked(); await release(); assert.equal((await leaving).status, 204);
-    assert.equal((await api('A', `/groups/${r}/messages`)).status, 404); assert.equal((await api('A', `/groups/${r}/message-events`)).status, 404);
+    const leaving = api('A', `/api/groups/${r}/members/me`, 'DELETE'); await waitBlocked(); await release(); assert.equal((await leaving).status, 204);
+    assert.equal((await api('A', `/api/groups/${r}/messages`)).status, 404); assert.equal((await api('A', `/api/groups/${r}/message-events`)).status, 404);
   });
   await test('in-flight history response delayed past leave is stale; subsequent read is 404', 'real-stack-delayed-response', async () => {
     const r = await room(); assert.equal((await send(r)).status, 201);
     const ready = new Promise(resolve => { historyReady = resolve; }); delayedHistory = true;
-    const reading = api('A', `/groups/${r}/messages`); await waitForBarrier(ready, reading, 'history readiness');
-    assert.equal((await api('A', `/groups/${r}/members/me`, 'DELETE')).status, 204); releaseHistory(); releaseHistory = null;
-    assert.equal((await reading).status, 200); assert.equal((await api('A', `/groups/${r}/messages`)).status, 404);
+    const reading = api('A', `/api/groups/${r}/messages`); await waitForBarrier(ready, reading, 'history readiness');
+    assert.equal((await api('A', `/api/groups/${r}/members/me`, 'DELETE')).status, 204); releaseHistory(); releaseHistory = null;
+    assert.equal((await reading).status, 200); assert.equal((await api('A', `/api/groups/${r}/messages`)).status, 404);
   });
   await test('naturally expired signed JWT returns 401 on all four chat APIs', 'real-auth-expiry', async () => {
     const remaining = Math.max(0, (report.jwt_expiry_epoch + 65) * 1000 - Date.now());
@@ -184,7 +184,7 @@ async function main() {
     const auth = await admin.auth.getUser(shortToken); assert.ok(auth.error);
     report.expired_auth_error = { name: auth.error.name, status: auth.error.status, code: auth.error.code };
     for (const [method, route] of [['POST', 'messages'], ['GET', 'messages'], ['DELETE', `messages/${randomUUID()}`], ['GET', 'message-events']]) {
-      const r = await api('A', `/groups/${mainRoom}/${route}`, method, undefined, shortToken); assert.equal(r.status, 401);
+      const r = await api('A', `/api/groups/${mainRoom}/${route}`, method, undefined, shortToken); assert.equal(r.status, 401);
     }
   });
   report.results.push({ name: 'Auth account deletion and post-deletion integrity', kind: 'not-executed', status: 'SKIP',

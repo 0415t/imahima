@@ -189,9 +189,9 @@ for (const scenario of ['fresh-39', 'upgrade-38-to-39', 'fresh-current']) {
         return messages.find(message => message.type === 'express-bound');
       }, 'timer Express binding', t.signal);
       const api = `http://127.0.0.1:${bound.port}`; origins.add(api);
-      assert.equal((await call(api, '/health', jwt)).status, 200);
+      assert.equal((await call(api, '/api/health', jwt)).status, 200);
       const request = (path, body, method = 'POST', token = jwt) => call(api, path, token, body, method);
-      const set = async (is_free, duration_minutes) => request('/profiles/me/is-free',
+      const set = async (is_free, duration_minutes) => request('/api/profiles/me/is-free',
         { is_free, ...(duration_minutes === undefined ? {} : { duration_minutes }) }, 'PUT');
       const profile = () => JSON.parse(stack.query(`select to_jsonb(p) from public.profiles p where id='${actor}'`));
       const sentClaim = () => {
@@ -240,7 +240,7 @@ for (const scenario of ['fresh-39', 'upgrade-38-to-39', 'fresh-current']) {
         const claim = sentClaim();
         const before = stack.query(dataSql);
         for (const [path, body] of [['extend', undefined], ['extend-from-notification', { claim_id: claim }]]) {
-          const result = await request('/profiles/me/is-free/' + path, body);
+          const result = await request('/api/profiles/me/is-free/' + path, body);
           assert.equal(result.status, 409);
           assert.deepEqual(result.data, { error: 'Cannot extend: remaining time would exceed 24 hours', code: 'free-timer-limit' });
           assert.equal(stack.query(dataSql), before, `${path}: rejection changed DB`);
@@ -250,15 +250,15 @@ for (const scenario of ['fresh-39', 'upgrade-38-to-39', 'fresh-current']) {
         await set(false); equalsDb(await set(true, 1));
         const before = profile();
         const events = stack.query('select count(*) from public.member_free_events');
-        const normal = await request('/profiles/me/is-free/extend'); equalsDb(normal);
+        const normal = await request('/api/profiles/me/is-free/extend'); equalsDb(normal);
         assert.equal(Date.parse(normal.data.free_until) - Date.parse(before.free_until), 30 * 60000);
         const claim = sentClaim();
-        const notified = await request('/profiles/me/is-free/extend-from-notification', { claim_id: claim }); equalsDb(notified);
+        const notified = await request('/api/profiles/me/is-free/extend-from-notification', { claim_id: claim }); equalsDb(notified);
         assert.equal(Date.parse(notified.data.free_until) - Date.parse(normal.data.free_until), 30 * 60000);
         assert.equal(profile().free_period_id, before.free_period_id);
         assert.equal(stack.query('select count(*) from public.member_free_events'), events);
         const snapshot = stack.query(dataSql);
-        const replay = await request('/profiles/me/is-free/extend-from-notification', { claim_id: claim });
+        const replay = await request('/api/profiles/me/is-free/extend-from-notification', { claim_id: claim });
         assert.equal(replay.status, 409);
         assert.equal(replay.data.error, 'Cannot extend: free_until has changed since notification');
         assert.equal(stack.query(dataSql), snapshot);

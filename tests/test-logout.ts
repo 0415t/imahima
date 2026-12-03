@@ -290,7 +290,7 @@ test('production adapter uses JWT only for begin and exact HTTP fields for recov
     }, {
         URL, AbortController, setTimeout, clearTimeout, __DEV__: true,
         fetch: async (url: string, init: { body: string; headers: Record<string, string> }) => {
-            if (new URL(url).pathname === '/health') return { status: 200, headers: new Headers({ date: 'Sat, 28 Nov 2026 00:00:00 GMT' }) };
+            if (new URL(url).pathname === '/api/health') return { status: 200, headers: new Headers({ date: 'Sat, 28 Nov 2026 00:00:00 GMT' }) };
             requests.push({ url, body: JSON.parse(init.body), headers: init.headers });
             return { status: 200, json: async () => url.endsWith('/challenge') ? { nonce: 'A'.repeat(43) } :
                 { result: url.endsWith('/lookup') ? lookupResult : { status: 'confirmed', recoveryId } } };
@@ -305,8 +305,8 @@ test('production adapter uses JWT only for begin and exact HTTP fields for recov
     assert.equal((await api.recovery(id, 'discover')).recoveryId, recoveryId);
     assert.equal((await api.recovery(id, 'confirm', recoveryId)).status, 'confirmed');
     assert.deepEqual(requests.map(r => new URL(r.url).pathname), [
-        '/device-recovery/challenge', '/device-recovery/begin-logout', '/device-recovery/recovery/challenge',
-        '/device-recovery/recovery/discover', '/device-recovery/recovery/challenge', '/device-recovery/recovery/confirm',
+        '/api/device-recovery/challenge', '/api/device-recovery/begin-logout', '/api/device-recovery/recovery/challenge',
+        '/api/device-recovery/recovery/discover', '/api/device-recovery/recovery/challenge', '/api/device-recovery/recovery/confirm',
     ]);
     assert.ok(requests.slice(0, 2).every(r => r.headers.authorization === 'Bearer ' + session.access_token));
     assert.ok(requests.slice(2).every(r => !r.headers.authorization));
@@ -358,6 +358,7 @@ test('logout recovery rechecks definitive refresh rejection and keeps other read
             './logout-flow': { createLogoutFlow() {} },
             './managed-logout': { createManagedLogout(value: typeof options) { options = value; } },
             './device-recovery-api': { createDeviceRecoveryApi() {} },
+            './api-url': { apiBaseUrl: () => undefined },
             './session-identity': { jwtSessionId },
             './supabase': { supabase: { auth: {
                 async getSession() {
@@ -458,6 +459,7 @@ for (const scenario of ['token refresh', 'same-user session replacement', 'sessi
         const { extendFreeFromNotification } = loadSource<{
             extendFreeFromNotification(id: string, date: number): Promise<unknown>;
         }>('lib/extend-free.ts', {
+            './api-url': { apiBaseUrl: () => 'https://api.example.test/api' },
             './supabase': { supabase: { auth: { getSession: async () => ({ data: { session: { ...session } } }) } } },
             './availability-events': { notifyAvailabilityChanged: () => { updates++; } },
             './free-end-action': { createExtendClient },
@@ -883,7 +885,7 @@ test('review58 recovery uses fresh server time regardless of phone skew and fail
             URL, AbortController, setTimeout, clearTimeout, __DEV__: false,
             Date: class extends Date { static now() { return Date.parse(serverTime) + skew; } },
             fetch: async (url: string, init: RequestInit) => {
-                if (new URL(url).pathname === '/health') {
+                if (new URL(url).pathname === '/api/health') {
                     samples.push(url);
                     assert.equal(init.cache, 'no-store');
                     assert.equal(init.redirect, 'error');

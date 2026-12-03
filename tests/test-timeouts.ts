@@ -22,7 +22,7 @@ it('mixed-case group paths receive the deadline and cancel stalled authenticatio
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
   const address = server.address(); assert.ok(address && typeof address !== 'string');
   try {
-    const response = await fetch(`http://127.0.0.1:${address.port}/GROUPS/${room}/messages`, {
+    const response = await fetch(`http://127.0.0.1:${address.port}/api/GROUPS/${room}/messages`, {
       headers: { Authorization: 'Bearer mock' }, signal: AbortSignal.timeout(1000),
     });
     assert.equal(response.status, 503);
@@ -75,10 +75,10 @@ for (const stage of ['auth', 'membership', 'rpc'] as const) {
     const server = createServer(createApp({ ...disabledTimerDependencies, getUserId: deps.getUserId, toggleIsFree: async () => ({ isFree: false, error: null }) }, groups, deps, 40));
     server.listen(0, '127.0.0.1'); await once(server, 'listening');
     const address = server.address(); assert.ok(address && typeof address !== 'string');
-    const routes = [['POST', `/groups/${room}/messages`], ['GET', `/groups/${room}/messages`],
-      ['DELETE', `/groups/${room}/messages/${message}`], ['GET', `/groups/${room}/message-events`],
-      ['GET', `/GROUPS/${room}/MeSsAgEs`], ['POST', `/GrOuPs/${room}/MESSAGES`],
-      ['GET', `/GrOuPs/${room}/MESSAGE-EVENTS`], ['GET', `/groups/${room}/members`]];
+    const routes = [['POST', `/api/groups/${room}/messages`], ['GET', `/api/groups/${room}/messages`],
+      ['DELETE', `/api/groups/${room}/messages/${message}`], ['GET', `/api/groups/${room}/message-events`],
+      ['GET', `/api/GROUPS/${room}/MeSsAgEs`], ['POST', `/api/GrOuPs/${room}/MESSAGES`],
+      ['GET', `/api/GrOuPs/${room}/MESSAGE-EVENTS`], ['GET', `/api/groups/${room}/members`]];
     try {
       for (const [method, path] of routes) {
         const response: Response = await fetch(`http://127.0.0.1:${address.port}${path}`, {
@@ -108,7 +108,7 @@ it('late Auth success and client disconnect cannot start membership or RPC', asy
   const server = createServer(createApp({ ...disabledTimerDependencies, getUserId: deps.getUserId, toggleIsFree: async () => ({ isFree: false, error: null }) }, undefined, deps, 40));
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
   const address = server.address(); assert.ok(address && typeof address !== 'string');
-  const url = `http://127.0.0.1:${address.port}/groups/${room}/messages`;
+  const url = `http://127.0.0.1:${address.port}/api/groups/${room}/messages`;
   try {
     assert.equal((await fetch(url, { headers: { Authorization: 'Bearer mock' } })).status, 503);
     await new Promise<void>(resolve => {
@@ -130,7 +130,7 @@ it('late RPC completion cannot send twice or cancel another request', async () =
   const server = createServer(createApp({ ...disabledTimerDependencies, getUserId: deps.getUserId, toggleIsFree: async () => ({ isFree: false, error: null }) }, undefined, deps, 40));
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
   const address = server.address(); assert.ok(address && typeof address !== 'string');
-  const url = `http://127.0.0.1:${address.port}/groups/${room}/messages`;
+  const url = `http://127.0.0.1:${address.port}/api/groups/${room}/messages`;
   const headers = { Authorization: 'Bearer mock', 'Content-Type': 'application/json' };
   try {
     const late = fetch(url, { method: 'POST', headers, body: JSON.stringify({ body: 'hello', client_message_id: message }) });

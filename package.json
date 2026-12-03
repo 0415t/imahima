@@ -4,11 +4,14 @@
   "version": "1.0.0",
   "scripts": {
     "start": "expo start",
+    "build:web": "expo export --platform web --output-dir dist",
     "server": "tsx server/index.ts",
     "test": "node scripts/test-offline.mjs",
     "test:db": "node scripts/test-db.mjs",
     "test:signup": "node --import tsx --test --test-reporter=tap tests/test-signup-display-name-integration.mjs",
     "test:login": "node --import tsx --test tests/test-device-verifier-integration.mjs",
+    "test:provisioning": "node --test --test-reporter=tap tests/test-provisioning.mjs",
+    "test:native-logins": "node --import tsx --test --test-reporter=tap tests/test-native-logins.mjs",
     "test:persistence": "tsx integration/test-session-persistence.ts",
     "test:profile-toggle": "tsx --test tests/test-profile-toggle.ts",
     "reset-project": "node ./scripts/reset-project.js",
@@ -54,6 +57,7 @@
     "react-native-screens": "~4.26.0",
     "react-native-web": "~0.21.0",
     "react-native-worklets": "0.10.1",
+    "tsx": "^4.23.12",
     "undici": "^7.30.2"
   },
   "devDependencies": {
@@ -64,7 +68,6 @@
     "@types/react": "~19.2.4",
     "eslint": "^9.25.0",
     "eslint-config-expo": "~57.0.2",
-    "tsx": "^4.23.12",
     "typescript": "~6.0.3"
   },
   "engines": {

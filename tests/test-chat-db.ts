@@ -34,7 +34,7 @@ it('isolated HTTP -> chat service -> real PostgreSQL RPC lifecycle', { skip: pro
   const server = createServer(createApp({ ...disabledTimerDependencies, getUserId: identity.getUserId, toggleIsFree: async () => ({ isFree: false, error: null }) }, undefined, chat));
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
   const address = server.address(); assert.ok(address && typeof address !== 'string');
-  const base = `http://127.0.0.1:${address.port}/groups/${room}`;
+  const base = `http://127.0.0.1:${address.port}/api/groups/${room}`;
   const request = async (path: string, method = 'GET', body?: unknown, token = 'a') => {
     const response = await fetch(base + path, { method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
     return { status: response.status, data: await response.json(), retry: response.headers.get('retry-after') };

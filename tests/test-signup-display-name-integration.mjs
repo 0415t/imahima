@@ -291,7 +291,7 @@ test('email confirmation required: SMTP delivery, confirmation, login and profil
                 ...options, global: { fetch: (input, init) => failLogout && new URL(input).pathname === '/auth/v1/logout'
                     ? Promise.resolve(Response.json({ message: 'isolated logout failure' }, { status: 503 })) : request(input, init) },
             }) },
-            './auth-storage': { __esModule: true, default: storage },
+            './auth-storage': { __esModule: true, default: storage }, './auth-url': { scrubAuthCredentialsFromUrl() {} },
         }, { process: { env: {} }, window: {} });
         client = web.createSupabaseClient(cfg.url, cfg.anon);
         const { logoutFlow } = loadSource('lib/logout.web.ts', {

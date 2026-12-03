@@ -42,7 +42,7 @@ const sessions={},allClients=new Set(),entries=[],created=new Set();
 const safeFailure=e=>({code:e.code??'DIAGNOSTIC_FAILURE',...(typeof e.actual==='number'?{actual:e.actual}:{}),...(typeof e.expected==='number'?{expected:e.expected}:{})});
 function target(input){const url=new URL(typeof input==='string'||input instanceof URL?input:input.url);assert.ok(['http://127.0.0.1:56321','http://127.0.0.1:56331'].includes(url.origin));return url;}
 async function api(user,suffix,method='GET',body){
-  const url=target('http://127.0.0.1:56331/groups/'+room+suffix);const start=now();
+  const url=target('http://127.0.0.1:56331/api/groups/'+room+suffix);const start=now();
   const response=await fetch(url,{method,headers:{Authorization:'Bearer '+sessions[user].access_token,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(20000),redirect:'error'});
   const data=await response.json();report.http.push({path:url.pathname,method,user,started_at:start,ack_at:now(),status:response.status});return{status:response.status,data};
 }
@@ -165,9 +165,9 @@ try{
       const trial={round,lifecycle:'new-room-new-subscription',delay_ms:condition.delay,wait_option:condition.wait,started_at:now()};report.trials.push(trial);let a,b;
       try{
         const creator=index++%2?'B':'A',other=creator==='A'?'B':'A';
-        const made=await groupRequest(creator,'/groups',{name:`Realtime fresh-filter ${run} ${round} ${condition.delay} ${condition.wait}`});assert.equal(made.status,201);
+        const made=await groupRequest(creator,'/api/groups',{name:`Realtime fresh-filter ${run} ${round} ${condition.delay} ${condition.wait}`});assert.equal(made.status,201);
         room=made.data.group.id;trial.room_id=room;report.new_rooms.push(room);save();
-        assert.equal((await groupRequest(other,'/groups/join',{invite_code:made.data.invite_code})).status,201);
+        assert.equal((await groupRequest(other,'/api/groups/join',{invite_code:made.data.invite_code})).status,201);
         trial.registrations_before=await registrationSnapshot();a=await pair('A',`fresh-${round}-${condition.wait}-${condition.delay}-A`,condition.wait);b=await pair('B',`fresh-${round}-${condition.wait}-${condition.delay}-B`,condition.wait);
         trial.targets=[...a.entries,...b.entries].map(e=>e.info.label);trial.all_subscribed_at=now();await sleep(condition.delay);
         const event=await send(creator,'fresh-room-created');trial.created=await observations(event,[...a.entries,...b.entries],positiveControls);

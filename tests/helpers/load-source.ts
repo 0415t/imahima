@@ -14,6 +14,7 @@ export function loadSource<T>(path: string, modules: Record<string, unknown>, gl
   runInNewContext(source, {
     exports, console,
     require: (name: string) => {
+      if (!(name in modules) && name === './api-base') return loadSource('lib/api-base.ts', {}, { URL });
       if (!(name in modules)) throw new Error(`Unexpected import: ${name}`);
       return modules[name];
     },

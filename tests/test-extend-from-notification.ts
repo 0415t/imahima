@@ -44,7 +44,7 @@ describe('POST /profiles/me/is-free/extend-from-notification', () => {
 
     const address = server.address();
     assert.ok(address && typeof address !== 'string');
-    endpoint = `http://127.0.0.1:${address.port}/profiles/me/is-free/extend-from-notification`;
+    endpoint = `http://127.0.0.1:${address.port}/api/profiles/me/is-free/extend-from-notification`;
   });
 
   afterEach(async () => {

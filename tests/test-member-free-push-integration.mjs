@@ -56,7 +56,7 @@ test('normal entrypoint and real DB push worker with mocked Expo transport', { t
     await wait(async () => {
       assert.equal(child.exitCode, null, 'Normal API exited unexpectedly');
       if (!stdout.includes('API server listening')) return false;
-      return (await request(`http://127.0.0.1:${port}`, '/health')).status === 200;
+      return (await request(`http://127.0.0.1:${port}`, '/api/health')).status === 200;
     }, 'API ready');
     return { child, calls, logs: () => ({ stdout, stderr }) };
   }
@@ -70,14 +70,14 @@ test('normal entrypoint and real DB push worker with mocked Expo transport', { t
   }
   const sessions = {};
   async function apiOn(name, on) {
-    const result = await request('http://127.0.0.1:55442', '/profiles/me/is-free', 'PUT', { is_free: on, duration_minutes: 30 }, sessions[name]);
+    const result = await request('http://127.0.0.1:55442', '/api/profiles/me/is-free', 'PUT', { is_free: on, duration_minutes: 30 }, sessions[name]);
     assert.equal(result.status, 200); return result;
   }
   async function makePending(label) {
     const api = await start('success', false);
     try {
       const before = await rows('profiles', `&id=eq.${A}`);
-      const invalid = await request('http://127.0.0.1:55442', '/profiles/me/is-free', 'PUT', { is_free: true }, 'invalid');
+      const invalid = await request('http://127.0.0.1:55442', '/api/profiles/me/is-free', 'PUT', { is_free: true }, 'invalid');
       assert.equal(invalid.status, 401); assert.deepEqual(await rows('profiles', `&id=eq.${A}`), before);
       await apiOn('A', false); await apiOn('B', false); await apiOn('B', true);
       const result = await apiOn('A', true);

@@ -1,5 +1,7 @@
 import 'dotenv/config';
+import './startup-check';
 import { createApp } from './app';
+import { assertWebRoot, webRootFromEnv } from './web';
 import {
   createFreeEndNotificationPoller,
   type FreeEndNotificationClaim,
@@ -54,6 +56,9 @@ const recoveryPool = verifierPool && recoveryDatabaseUrl && recoverySecret
   ? createDeviceVerifierPool(recoveryDatabaseUrl) : undefined;
 const deviceVerifier = verifierPool ? deviceVerifierRouter(verifierPool, issuer, claimsLookup, Boolean(recoveryPool)) : undefined;
 const recoveryRouter = recoveryPool ? logoutRecoveryRouter(recoveryPool, issuer, recoverySecret) : undefined;
+const webRoot = webRootFromEnv(process.env);
+// Production must serve the Web export; local API development may run without it.
+if (process.env.NODE_ENV === 'production') assertWebRoot(webRoot);
 const app = createApp({
   getUserId,
   authenticateNotificationSession: verifierPool ? notificationSessionAuthenticator(verifierPool, issuer, claimsLookup) : undefined,
@@ -80,7 +85,7 @@ const app = createApp({
     return { isFree: row?.is_free ?? null, freeUntil: row?.free_until ?? null, error };
   },
   extendIsFreeFromNotification: notificationSessionExtender(verifierPool),
-}, groups, chatService(serverSupabase, groups), undefined, deviceVerifier, recoveryRouter);
+}, groups, chatService(serverSupabase, groups), undefined, deviceVerifier, recoveryRouter, { webRoot });
 const port = Number(process.env.PORT ?? 3000);
 
 const server = app.listen({ port, ...(process.env.HOST ? { host: process.env.HOST } : {}) }, () => {
@@ -207,7 +212,7 @@ if (chatNotificationOptions) {
   console.log('Chat message notification poller started');
 }
 
-if (notificationPollers.length) {
+{
   let shuttingDown = false;
   const shutdown = () => {
     if (shuttingDown) return;

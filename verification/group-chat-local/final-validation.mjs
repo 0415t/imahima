@@ -103,7 +103,7 @@ async function main() {
     }
     return id;
   }
-  const send = (label, room, clientId = randomUUID(), body = 'final verification') => api(label, `/groups/${room}/messages`, 'POST', { body, client_message_id: clientId });
+  const send = (label, room, clientId = randomUUID(), body = 'final verification') => api(label, `/api/groups/${room}/messages`, 'POST', { body, client_message_id: clientId });
   async function waitBlocked() {
     for (let i = 0; i < 80; i++) {
       const r = await db.query('select exists(select 1 from pg_stat_activity where $1=any(pg_blocking_pids(pid))) as blocked', [blockerPid]);
@@ -149,24 +149,24 @@ async function main() {
     await positive('A', retainedMessage.data.message.id); await positive('B', retainedMessage.data.message.id);
     assert.equal((await send('A', mainRoom, id)).status, 200); assert.equal((await send('A', mainRoom, id, 'different')).status, 409);
     deletedMessage = await send('A', mainRoom); assert.equal(deletedMessage.status, 201);
-    assert.equal((await api('B', `/groups/${mainRoom}/messages/${deletedMessage.data.message.id}`, 'DELETE')).status, 403);
-    assert.equal((await api('A', `/groups/${mainRoom}/messages/${deletedMessage.data.message.id}`, 'DELETE')).status, 200);
+    assert.equal((await api('B', `/api/groups/${mainRoom}/messages/${deletedMessage.data.message.id}`, 'DELETE')).status, 403);
+    assert.equal((await api('A', `/api/groups/${mainRoom}/messages/${deletedMessage.data.message.id}`, 'DELETE')).status, 200);
     await positive('B', deletedMessage.data.message.id, 'deleted');
     bMessage = await send('B', mainRoom); assert.equal(bMessage.status, 201);
-    assert.equal((await api('A', `/groups/${mainRoom}/messages`)).status, 200);
+    assert.equal((await api('A', `/api/groups/${mainRoom}/messages`)).status, 200);
   });
   const eventsBeforeDeletion = (await db.query('select count(*)::int as n from public.room_message_events where room_id=$1', [mainRoom])).rows[0].n;
   await test('hard-delete only newly-created victim A via real Auth Admin API', 'real-auth-account-delete', async () => { await deleteVictim('A'); });
   await test('deleted account JWT is rejected by all chat APIs', 'real-auth-api', async () => {
     for (const [method, route] of [['POST', 'messages'], ['GET', 'messages'], ['DELETE', `messages/${retainedMessage.data.message.id}`], ['GET', 'message-events']])
-      assert.equal((await api('A', `/groups/${mainRoom}/${route}`, method)).status, 401);
+      assert.equal((await api('A', `/api/groups/${mainRoom}/${route}`, method)).status, 401);
   });
   await test('FK cascades, retained bodies, tombstones and surviving sender remain consistent', 'real-db-and-http', async () => {
     for (const table of ['auth.users', 'public.profiles', 'public.room_members']) {
       const column = table === 'public.room_members' ? 'user_id' : 'id';
       assert.equal((await db.query(`select count(*)::int as n from ${table} where ${column}=$1`, [report.users.A])).rows[0].n, 0);
     }
-    const history = await api('B', `/groups/${mainRoom}/messages`); assert.equal(history.status, 200);
+    const history = await api('B', `/api/groups/${mainRoom}/messages`); assert.equal(history.status, 200);
     const retained = history.data.messages.find(m => m.id === retainedMessage.data.message.id);
     assert.equal(retained.sender, null); assert.equal(retained.body, 'final verification');
     const tombstone = history.data.messages.find(m => m.id === deletedMessage.data.message.id); assert.equal(tombstone.sender, null); assert.equal(tombstone.body, null); assert.ok(tombstone.deleted_at);
@@ -200,13 +200,13 @@ async function main() {
     assert.deepEqual((await direct('C', `room_message_events?room_id=eq.${mainRoom}&select=event_seq`)).data, []);
   });
   await test('disconnect, create/delete, fixed-highwater delta, JWT refresh and reconnect', 'real-api-realtime-delta', async () => {
-    const history = await api('B', `/groups/${mainRoom}/messages`); const baseline = history.data.sync_event_seq;
+    const history = await api('B', `/api/groups/${mainRoom}/messages`); const baseline = history.data.sync_event_seq;
     await bChannel.client.removeAllChannels(); await bChannel.client.realtime.disconnect();
     const sent = await send('B', mainRoom); assert.equal(sent.status, 201);
-    assert.equal((await api('B', `/groups/${mainRoom}/messages/${sent.data.message.id}`, 'DELETE')).status, 200);
+    assert.equal((await api('B', `/api/groups/${mainRoom}/messages/${sent.data.message.id}`, 'DELETE')).status, 200);
     let cursor, highwater; const recovered = [];
     do {
-      const r = await api('B', `/groups/${mainRoom}/message-events?limit=1&${cursor ? 'cursor=' + cursor : 'after_event_seq=' + baseline}`);
+      const r = await api('B', `/api/groups/${mainRoom}/message-events?limit=1&${cursor ? 'cursor=' + cursor : 'after_event_seq=' + baseline}`);
       assert.equal(r.status, 200); highwater ??= r.data.through_event_seq; assert.equal(r.data.through_event_seq, highwater);
       recovered.push(...r.data.events); assert.ok(r.data.messages.every(m => m.id !== sent.data.message.id || m.body === null)); cursor = r.data.next_cursor;
     } while (cursor);
@@ -251,28 +251,28 @@ async function main() {
     }
     const target = sends.find(s => s.status === 201 && s.room === rooms[0]); assert.ok(target);
     const id = target.data.message.id;
-    const deletes = await Promise.all([0, 1].map(() => api('C', `/groups/${target.room}/messages/${id}`, 'DELETE'))); assert.ok(deletes.every(d => d.status === 200));
+    const deletes = await Promise.all([0, 1].map(() => api('C', `/api/groups/${target.room}/messages/${id}`, 'DELETE'))); assert.ok(deletes.every(d => d.status === 200));
     assert.equal((await db.query("select count(*)::int as n from public.room_message_events where message_id=$1 and event_type='deleted'", [id])).rows[0].n, 1);
     const { rows: [retained] } = await db.query('select count(*)::int as sent,count(*) filter(where deleted_at is not null)::int as deleted from public.messages where sender_id=$1 and room_id=any($2::uuid[])', [report.users.C, rooms]);
     assert.deepEqual(retained, { sent: 10, deleted: 1 });
     for (const room of rooms) assert.equal((await send('C', room)).status, 429);
   });
   await test('group API create, list, invite, join, members and leave remain compatible', 'real-group-api', async () => {
-    const r = await api('B', '/groups', 'POST', { name: run }); assert.equal(r.status, 201); const id = r.data.group.id; report.rooms.push(id);
-    assert.ok((await api('B', '/groups')).data.groups.some(g => g.id === id));
-    const invitation = await api('B', `/groups/${id}/invite-code`); assert.equal(invitation.status, 200);
-    assert.equal((await api('C', '/groups/join', 'POST', { invite_code: invitation.data.invite_code })).status, 201);
-    assert.equal((await api('C', `/groups/${id}/members`)).status, 200);
-    assert.equal((await api('C', `/groups/${id}/invite-code`)).status, 403);
-    assert.equal((await api('C', `/groups/${id}/members/me`, 'DELETE')).status, 204);
-    assert.equal((await api('B', `/groups/${id}/members/me`, 'DELETE')).status, 204);
+    const r = await api('B', '/api/groups', 'POST', { name: run }); assert.equal(r.status, 201); const id = r.data.group.id; report.rooms.push(id);
+    assert.ok((await api('B', '/api/groups')).data.groups.some(g => g.id === id));
+    const invitation = await api('B', `/api/groups/${id}/invite-code`); assert.equal(invitation.status, 200);
+    assert.equal((await api('C', '/api/groups/join', 'POST', { invite_code: invitation.data.invite_code })).status, 201);
+    assert.equal((await api('C', `/api/groups/${id}/members`)).status, 200);
+    assert.equal((await api('C', `/api/groups/${id}/invite-code`)).status, 403);
+    assert.equal((await api('C', `/api/groups/${id}/members/me`, 'DELETE')).status, 204);
+    assert.equal((await api('B', `/api/groups/${id}/members/me`, 'DELETE')).status, 204);
   });
   await test('effective availability boundaries are reused without mutating profiles on read', 'real-group-rpc-state-contract', async () => {
     const r = await makeRoom('B');
     for (const [isFree, delta, expected] of [[true, null, true], [true, 60, true], [true, -60, false], [false, null, false]]) {
       await db.query("update public.profiles set is_free=$2,free_until=case when $3::int is null then null else clock_timestamp()+$3*interval '1 second' end where id=$1", [report.users.B, isFree, delta]);
       const before = (await db.query('select to_jsonb(p) as row from public.profiles p where id=$1', [report.users.B])).rows[0].row;
-      const members = await api('B', `/groups/${r}/members`); assert.equal(members.status, 200); assert.equal(members.data.members[0].is_free, expected);
+      const members = await api('B', `/api/groups/${r}/members`); assert.equal(members.status, 200); assert.equal(members.data.members[0].is_free, expected);
       assert.deepEqual((await db.query('select to_jsonb(p) as row from public.profiles p where id=$1', [report.users.B])).rows[0].row, before);
     }
   });

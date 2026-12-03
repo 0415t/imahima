@@ -108,9 +108,9 @@ async function main() {
     return { status: r.status, data };
   };
   stage = 'test-room-creation';
-  const setup = await api('/groups', 'POST', { name: run }); assert.equal(setup.status, 201); room = setup.data.group.id;
+  const setup = await api('/api/groups', 'POST', { name: run }); assert.equal(setup.status, 201); room = setup.data.group.id;
   stage = 'test-execution';
-  const send = (id, body = 'timeout verification', signal) => api(`/groups/${room}/messages`, 'POST', { body, client_message_id: id }, signal);
+  const send = (id, body = 'timeout verification', signal) => api(`/api/groups/${room}/messages`, 'POST', { body, client_message_id: id }, signal);
   async function lock() { await blocker.query('begin'); await blocker.query('select id from public.rooms where id=$1 for update', [room]); }
   const waitBlocked = request => waitForBlockedRpc(db, pid.id, 'chat_send_message', request);
   await test('real RPC lock wait expires with HTTP 503 and same ID retry succeeds once', async () => {
@@ -143,7 +143,7 @@ async function main() {
     assert.equal((await first).status, 503); releaseResponse(); releaseResponse = null;
     assert.equal((await send(id)).status, 200);
     assert.equal((await send(id, 'different body')).status, 409);
-    const deleted = await api(`/groups/${room}/messages/${parallel.data.message.id}`, 'DELETE'); assert.equal(deleted.status, 200);
+    const deleted = await api(`/api/groups/${room}/messages/${parallel.data.message.id}`, 'DELETE'); assert.equal(deleted.status, 200);
     const replay = await send(id); assert.equal(replay.status, 200); assert.equal(replay.data.message.body, null);
   });
   await test('replays use three successful send slots total and preserve one created event per message', async () => {
@@ -155,7 +155,7 @@ async function main() {
     for (let i = 0; i < 7; i++) assert.equal((await send(randomUUID())).status, 201);
     assert.equal((await send(randomUUID())).status, 429);
   });
-  const leave = await api(`/groups/${room}/members/me`, 'DELETE'); assert.equal(leave.status, 204);
+  const leave = await api(`/api/groups/${room}/members/me`, 'DELETE'); assert.equal(leave.status, 204);
   const { rows: [remaining] } = await db.query(`select
     (select count(*)::int from public.messages where room_id=$1) as messages,
     (select count(*)::int from public.room_message_events where room_id=$1) as events,

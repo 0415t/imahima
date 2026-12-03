@@ -19,7 +19,7 @@ test('entrypoint rejects invalid max attempts before listening or claiming', () 
     let listened = false;
     const noop = () => {};
     const modules = {
-      'dotenv/config': {}, './app': { createApp: () => ({ listen: () => { listened = true; return {}; } }) },
+      'dotenv/config': {}, './startup-check': {}, './web': { webRootFromEnv: () => 'dist', assertWebRoot() {} }, './app': { createApp: () => ({ listen: () => { listened = true; return {}; } }) },
       './services/supabase': { serverSupabase: {} },
       './device-verifier': { notificationSessionExtender: () => async () => ({ status: 503 }) },
       './services/notifications': { createPushNotificationService: () => ({ sendPushNotifications: noop }) },
@@ -41,7 +41,7 @@ test('entrypoint rejects invalid max attempts before listening or claiming', () 
 function runEntrypoint({ supabase = {}, poller, server = {}, listeners = {}, ...globals }) {
   const noop = () => {};
   const modules = {
-    'dotenv/config': {}, './app': { createApp: () => ({ listen: () => server }) },
+    'dotenv/config': {}, './startup-check': {}, './web': { webRootFromEnv: () => 'dist', assertWebRoot() {} }, './app': { createApp: () => ({ listen: () => server }) },
     './services/supabase': { serverSupabase: supabase },
     './device-verifier': { notificationSessionExtender: () => async () => ({ status: 503 }) },
     './services/notifications': { createPushNotificationService: () => ({ sendPushNotifications: noop }) },
@@ -163,7 +163,7 @@ const integration = source('tests/test-member-free-push-integration.mjs');
 function runChatEntrypoint(env, supabase = {}) {
   const noop = () => {}; let listened = false, deps, options, started = 0;
   const modules = {
-    'dotenv/config': {}, './app': { createApp: () => ({ listen: () => { listened = true; return {}; } }) },
+    'dotenv/config': {}, './startup-check': {}, './web': { webRootFromEnv: () => 'dist', assertWebRoot() {} }, './app': { createApp: () => ({ listen: () => { listened = true; return {}; } }) },
     './device-verifier': { notificationSessionExtender: () => async () => ({ status: 503 }) },
     './services/supabase': { serverSupabase: supabase },
     './services/notifications': { createPushNotificationService: () => ({ sendPushNotifications: noop }) },

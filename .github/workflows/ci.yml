@@ -107,6 +107,12 @@ jobs:
       - name: Timer HTTP regression on historical and current full schema
         shell: bash
         run: node --test --test-reporter=tap tests/test-custom-free-timer-integration.mjs | tee signup-timer-results.tap
+      - name: Isolated provisioning, failures and safe resume
+        shell: bash
+        run: npm run test:provisioning | tee provisioning-results.tap
+      - name: Native LOGIN atomicity, privileges and real TLS
+        shell: bash
+        run: npm run test:native-logins | tee native-login-results.tap
       - name: Save signup test results
         if: always()
         uses: actions/upload-artifact@v4
@@ -115,4 +121,34 @@ jobs:
           path: |
             signup-results.tap
             signup-timer-results.tap
+            provisioning-results.tap
+            native-login-results.tap
           if-no-files-found: error
+
+  web-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - name: Build Expo Web with dummy secrets in the environment
+        env:
+          EXPO_PUBLIC_SUPABASE_URL: https://example.supabase.co
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: dummy-public-anon-key
+          SUPABASE_SERVICE_ROLE_KEY: dummy-service-role-secret-7f3a9c
+          DEVICE_RECOVERY_CHALLENGE_SECRET: dummy-challenge-secret-7f3a9c
+          GROUP_RATE_SECRET: dummy-rate-secret-7f3a9c
+        run: npm run build:web
+      - name: Verify web artifacts
+        run: |
+          for f in index.html sign-in.html home.html +not-found.html; do test -s "dist/$f"; done
+          test -d dist/_expo/static
+      - name: Verify server-only secrets are absent from the bundle
+        run: |
+          if grep -rl "dummy-service-role-secret-7f3a9c\|dummy-challenge-secret-7f3a9c\|dummy-rate-secret-7f3a9c" dist; then
+            echo "server-only secret leaked into dist"; exit 1
+          fi

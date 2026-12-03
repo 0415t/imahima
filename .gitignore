@@ -25,6 +25,8 @@ expo-env.d.ts
 npm-debug.*
 yarn-debug.*
 yarn-error.*
+# Existing local regression output; never include in deployment-source commits.
+/regression-*.log
 
 # macOS
 .DS_Store

@@ -45,7 +45,7 @@ export async function currentLogoutWorkerFixture(stack, config, request, allowOr
   const origin = `http://127.0.0.1:${server.address().port}`;
   allowOrigin(origin);
   const directories = [];
-  const post = async (action, body, jwt) => (await request(origin, '/device-recovery/' + action,
+  const post = async (action, body, jwt) => (await request(origin, '/api/device-recovery/' + action,
     { method: 'POST', jwt, body, status: 200 })).data;
 
   async function device(account, token) {
