@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import './startup-check';
 import { createApp } from './app';
+import { ipAuditRouter } from './ip-audit';
 import { assertWebRoot, webRootFromEnv } from './web';
 import {
   createFreeEndNotificationPoller,
@@ -85,7 +86,9 @@ const app = createApp({
     return { isFree: row?.is_free ?? null, freeUntil: row?.free_until ?? null, error };
   },
   extendIsFreeFromNotification: notificationSessionExtender(verifierPool),
-}, groups, chatService(serverSupabase, groups), undefined, deviceVerifier, recoveryRouter, { webRoot });
+}, groups, chatService(serverSupabase, groups), undefined, deviceVerifier, recoveryRouter, {
+  webRoot, ipAudit: process.env.IP_AUDIT_ENABLED === 'true' ? ipAuditRouter(process.env) : undefined,
+});
 const port = Number(process.env.PORT ?? 3000);
 
 const server = app.listen({ port, ...(process.env.HOST ? { host: process.env.HOST } : {}) }, () => {
