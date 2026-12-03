@@ -12,6 +12,7 @@ import { createClient } from '@supabase/supabase-js';
 const require = createRequire(import.meta.url);
 const ts = require('typescript');
 const source = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+const disabledIpAudit = { ipAuditRouter: () => assert.fail('IP audit must remain disabled in worker tests') };
 
 test('entrypoint rejects invalid max attempts before listening or claiming', () => {
   const code = ts.transpileModule(source('server/index.ts'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
@@ -19,6 +20,7 @@ test('entrypoint rejects invalid max attempts before listening or claiming', () 
     let listened = false;
     const noop = () => {};
     const modules = {
+      './ip-audit': disabledIpAudit,
       'dotenv/config': {}, './startup-check': {}, './web': { webRootFromEnv: () => 'dist', assertWebRoot() {} }, './app': { createApp: () => ({ listen: () => { listened = true; return {}; } }) },
       './services/supabase': { serverSupabase: {} },
       './device-verifier': { notificationSessionExtender: () => async () => ({ status: 503 }) },
@@ -41,6 +43,7 @@ test('entrypoint rejects invalid max attempts before listening or claiming', () 
 function runEntrypoint({ supabase = {}, poller, server = {}, listeners = {}, ...globals }) {
   const noop = () => {};
   const modules = {
+    './ip-audit': disabledIpAudit,
     'dotenv/config': {}, './startup-check': {}, './web': { webRootFromEnv: () => 'dist', assertWebRoot() {} }, './app': { createApp: () => ({ listen: () => server }) },
     './services/supabase': { serverSupabase: supabase },
     './device-verifier': { notificationSessionExtender: () => async () => ({ status: 503 }) },
@@ -163,6 +166,7 @@ const integration = source('tests/test-member-free-push-integration.mjs');
 function runChatEntrypoint(env, supabase = {}) {
   const noop = () => {}; let listened = false, deps, options, started = 0;
   const modules = {
+    './ip-audit': disabledIpAudit,
     'dotenv/config': {}, './startup-check': {}, './web': { webRootFromEnv: () => 'dist', assertWebRoot() {} }, './app': { createApp: () => ({ listen: () => { listened = true; return {}; } }) },
     './device-verifier': { notificationSessionExtender: () => async () => ({ status: 503 }) },
     './services/supabase': { serverSupabase: supabase },
