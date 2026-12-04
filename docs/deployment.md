@@ -1,5 +1,7 @@
 # Deployment (Railway, Web + API on one service)
 
+Temporary IP verification and removal: [Railway IP audit](railway-ip-audit.md).
+
 ## Architecture
 
 One Railway service (Railpack, Node 24.15.0 / npm 11.12.1) serves everything from one origin:

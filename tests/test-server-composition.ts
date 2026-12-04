@@ -24,6 +24,7 @@ for (const enabled of [false, true]) {
     const chat = { getUserId: groups.getUserId, isMember: groups.isMember, execute: groups.execute };
     const push = { sendPushNotifications: async () => ({ sent: 1, error: null }) };
     loadSource('server/index.ts', {
+      './ip-audit': { ipAuditRouter: () => assert.fail('IP audit must remain disabled in worker tests') },
       'dotenv/config': {}, './startup-check': {}, './web': { webRootFromEnv: () => 'dist', assertWebRoot() {} },
       './services/supabase': { serverSupabase: sdk },
       './device-verifier': { notificationSessionExtender: () => async () => ({ status: 503 }) },
@@ -52,6 +53,7 @@ for (const enabled of [false, true]) {
     console: { log: () => {} }, setTimeout, clearTimeout });
     assert.equal(args[1], groups); assert.equal(args[2], chat);
     assert.equal(args[4], undefined);
+    assert.equal(args[6]?.ipAudit, undefined);
     const identity = await args[0].getUserId('mock');
     assert.equal(identity.userId, 'actor'); assert.equal(identity.error, null);
     await args[0].toggleIsFree('actor');

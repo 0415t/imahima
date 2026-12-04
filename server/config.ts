@@ -1,9 +1,12 @@
+import { ipAuditConfig } from './ip-audit';
+
 type Env = Record<string, string | undefined>;
 
 export function validateServerEnv(env: Env): { errors: string[]; warnings: string[] } {
   const errors: string[] = [];
   const warnings: string[] = [];
   const production = env.NODE_ENV === 'production';
+  try { ipAuditConfig(env); } catch { errors.push('Invalid IP_AUDIT configuration'); }
 
   for (const name of ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY']) {
     if (!env[name]?.trim()) errors.push(`${name} is required`);

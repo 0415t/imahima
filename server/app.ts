@@ -32,7 +32,7 @@ export function createApp(
   requestTimeoutMs?: number,
   deviceVerifier?: Router,
   logoutRecovery?: Router,
-  options: { webRoot?: string } = {}
+  options: { webRoot?: string; ipAudit?: Router } = {}
 ) {
   // All API routes live on this router, which is mounted at /api. Inside it, req.path
   // has no /api prefix, so the /groups path checks below keep matching.
@@ -41,6 +41,8 @@ export function createApp(
   const app = express.Router();
 
   app.use(requestDeadline(requestTimeoutMs));
+  // Before shared JSON parsing/auth; the temporary router owns safe errors.
+  if (options.ipAudit) app.use('/_ip-audit', options.ipAudit);
   app.use('/device-recovery/recovery', logoutRecovery ?? ((_request, response) => {
     response.set('Cache-Control', 'no-store').status(503).json({ error: 'Logout recovery request failed' });
   }));
