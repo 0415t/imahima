@@ -5,13 +5,14 @@ import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import express from 'express';
 
 import { normalizeApiBase } from '../lib/api-base';
 import { scrubAuthCredentialsFromUrl } from '../lib/auth-url';
 import { createApp } from '../server/app';
 import { validateServerEnv } from '../server/config';
 import { clientAddress } from '../server/client-ip';
-import { assertWebRoot } from '../server/web';
+import { assertWebRoot, webStatic } from '../server/web';
 
 describe('web and API serving', () => {
   let server: Server;
@@ -73,17 +74,20 @@ describe('web and API serving', () => {
     const health = await fetch(origin + '/api/health');
     assert.equal(health.status, 200);
     assert.deepEqual(await health.json(), { ok: true });
+    assert.equal(health.headers.get('x-robots-tag'), null);
     for (const [method, path] of [['GET', '/api/unknown'], ['POST', '/api/groups-typo'], ['GET', '/api'], ['GET', '/api/index.html']]) {
       const response = await fetch(origin + path, { method });
       assert.equal(response.status, 404, path);
       assert.match(response.headers.get('content-type') ?? '', /json/, path);
       assert.deepEqual(await response.json(), { error: 'Not found' });
+      assert.equal(response.headers.get('x-robots-tag'), null);
     }
   });
 
   it('keeps API authentication under /api', async () => {
     const response = await fetch(origin + '/api/profiles/me/is-free', { method: 'PUT' });
     assert.equal(response.status, 401);
+    assert.equal(response.headers.get('x-robots-tag'), null);
     const old = await fetch(origin + '/profiles/me/is-free', { method: 'PUT' });
     assert.equal(old.status, 404);
   });
@@ -92,6 +96,38 @@ describe('web and API serving', () => {
     assert.doesNotThrow(() => assertWebRoot(root));
     assert.throws(() => assertWebRoot(join(root, 'missing')), /build:web/);
   });
+});
+
+describe('Web indexing control', () => {
+  for (const value of [undefined, 'true', 'false', '', 'FALSE', 'invalid']) {
+    it(`sets Web headers with WEB_NOINDEX=${String(value)}`, async () => {
+      const root = mkdtempSync(join(tmpdir(), 'imahima-noindex-'));
+      writeFileSync(join(root, 'index.html'), '<h1>landing</h1>');
+      writeFileSync(join(root, 'sign-in.html'), '<h1>sign-in</h1>');
+      writeFileSync(join(root, '+not-found.html'), '<h1>missing</h1>');
+      const app = express();
+      app.use(webStatic(root, { WEB_NOINDEX: value }));
+      const server = createServer(app);
+      server.listen(0, '127.0.0.1');
+      await once(server, 'listening');
+      try {
+        const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+        for (const path of ['/', '/sign-in', '/missing']) {
+          for (const method of ['GET', 'HEAD']) {
+            const response = await fetch(origin + path, { method });
+            assert.equal(response.status, path === '/missing' ? 404 : 200);
+            assert.equal(response.headers.get('x-robots-tag'), value === 'false' ? null : 'noindex, nofollow');
+            assert.equal(response.headers.get('cache-control'), path === '/missing' ? 'no-store' : 'no-cache');
+            await response.arrayBuffer();
+          }
+        }
+      } finally {
+        server.close();
+        await once(server, 'close');
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+  }
 });
 
 describe('server environment validation', () => {

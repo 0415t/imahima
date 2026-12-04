@@ -17,8 +17,14 @@ export function assertWebRoot(root: string) {
 
 // Serves the Expo static export (one HTML file per route). There is deliberately
 // no catch-all to index.html: unknown pages get the exported 404 page.
-export function webStatic(root: string): RequestHandler {
+export function webStatic(root: string, env: Record<string, string | undefined> = process.env): RequestHandler {
   const router = express.Router();
+  // Only an explicit opt-out permits indexing. This router is mounted after /api.
+  const noindex = env.WEB_NOINDEX !== 'false';
+  router.use((_request, response, next) => {
+    if (noindex) response.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    next();
+  });
   const notFound = join(root, '+not-found.html');
   router.use(express.static(root, {
     extensions: ['html'],
