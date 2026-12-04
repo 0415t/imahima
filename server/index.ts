@@ -87,7 +87,7 @@ const app = createApp({
   },
   extendIsFreeFromNotification: notificationSessionExtender(verifierPool),
 }, groups, chatService(serverSupabase, groups), undefined, deviceVerifier, recoveryRouter, {
-  webRoot, notificationSettings: notificationSettingsService(serverSupabase, getUserId),
+  webRoot, notificationSettings: notificationSettingsService(serverSupabase, getUserId, groups),
 });
 const port = Number(process.env.PORT ?? 3000);
 

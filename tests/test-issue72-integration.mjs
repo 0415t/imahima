@@ -101,6 +101,24 @@ async function verifyPreferenceHistory(stack) {
     const delayed = (await client.query('select id,lease_token from public.free_end_notification_claims where user_id=$1 and free_until=(select free_until from public.profiles where id=$1)', [a])).rows[0];
     await validLease('free_end', delayed);
     assert.equal(await authorize('free_end', delayed), false, 'Late reminder claim revived an OFF-time reminder');
+    // Missing event history deliberately fails conservatively for short timers.
+    // Use a new, otherwise-valid lease; do not revive a previously cancelled row.
+    await patch('free_end', false); await patch('free_end', true);
+    await client.query('select public.set_profile_is_free($1,false,null)', [a]);
+    await client.query('select public.set_profile_is_free($1,true,4)', [a]);
+    await claim('free_end');
+    const missing = (await client.query('select id,lease_token from public.free_end_notification_claims where user_id=$1 and free_until=(select free_until from public.profiles where id=$1)', [a])).rows[0];
+    await validLease('free_end', missing);
+    assert.equal(await authorize('free_end', missing), true, 'Post-ON short timer needs a positive control');
+    const removed = await client.query('delete from public.member_free_events where actor_user_id=$1 and actor_period_id=(select free_period_id from public.profiles where id=$1) returning id', [a]);
+    assert.equal(removed.rowCount, 1);
+    await validLease('free_end', missing);
+    assert.equal(await authorize('free_end', missing), false, 'Missing event must not fall back to late claim time');
+    const cancelled = (await client.query('select status from public.free_end_notification_claims where id=$1', [missing.id])).rows[0];
+    assert.equal(cancelled.status, 'cancelled');
+    await patch('free_end', false); await patch('free_end', true);
+    await claim('free_end');
+    assert.equal(await authorize('free_end', missing), false, 'Missing-history cancellation must never revive');
   } finally {
     await client.query('rollback').catch(() => {});
     await client.end(); await updater.end(); await relay.close();
@@ -204,6 +222,17 @@ for (const upgrade of [false, true]) {
       });
       await t.test('concurrent partial updates and OFF/authorization order', () => verifyConcurrency(stack, t.signal));
       await t.test('OFF intervals survive worker downtime, retries and independent re-enables', () => verifyPreferenceHistory(stack));
+      await t.test('existing DB rate limiter allows 30 per 60-second user window independently', () => {
+        stack.query(`DO $$ DECLARE k text:=repeat('a',64); other_key text:=repeat('b',64); BEGIN
+          FOR i IN 1..30 LOOP
+            ASSERT public.group_mvp_consume_rate(k,30), 'first 30 should pass';
+          END LOOP;
+          ASSERT NOT public.group_mvp_consume_rate(k,30), '31st should fail';
+          ASSERT public.group_mvp_consume_rate(other_key,30), 'other key must remain independent';
+          UPDATE public.group_mvp_rate_limits SET window_start=clock_timestamp()-interval '61 seconds' WHERE key_hash=k;
+          ASSERT public.group_mvp_consume_rate(k,30), 'new window should pass';
+        END $$;`);
+      });
     } finally { await stack.stop(); }
   });
 }

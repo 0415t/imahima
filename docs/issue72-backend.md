@@ -151,3 +151,103 @@ The network interruption occurred after the test logs above recorded completion;
 No unresolved commit-blocking defect remains after the passing review regressions. The work is ready for a commit from this self-review perspective, not for production activation: GitHub CI, real-device acceptance, actual shared/production inventory and separately approved rollout remain outstanding. Already-issued permission/provider submissions are not recallable. Cancellation history stays in the private settings store and must be retained on application rollback. Pending rows can remain physically pending until claimed/authorized, but they cannot regain send permission after ON.
 
 No commit, Push, PR creation, shared/production DB operation or production Push enablement was performed.
+
+## PR #73 P2 follow-up (uncommitted)
+
+This section records the follow-up after the original implementation was committed as
+`638e3ec` and PR #73 was opened. The earlier pre-commit review records above are historical.
+
+- The notification-settings GET/PATCH routes now share the existing 20-second request
+  deadline, including authentication, rate checks and RPC work. The deadline returns
+  HTTP 503, `Cache-Control: no-store`, and `{ "error": "Notification settings unavailable" }`.
+  Existing per-fetch Auth (5 seconds) and PostgREST (8 seconds) limits remain active.
+- A deadline, connection loss or 503 after PATCH is an **unknown update outcome**,
+  not proof of rollback. An upstream transaction may already have committed. The
+  client must GET the settings again when connectivity recovers before presenting a
+  confirmed value; if GET also fails, retain an unknown/unconfirmed state. Do not
+  treat that GET as proof that the original PATCH failed: it is the current read
+  snapshot, and an upstream transaction still in progress could commit afterward. Do not
+  automatically invert the setting or replay a stale full settings object. A later
+  explicit user choice is a new partial PATCH under the existing last-DB-write rule.
+  Request cancellation does not revoke committed settings or issued delivery permission.
+- Only valid authenticated PATCH requests consume the existing persisted rate limiter:
+  30 per 60 seconds per user, shared across all three keys. The HMAC input is
+  `notification-settings:patch:user:<authenticated user id>`, separate from create/join
+  and all other operations. The existing group rate secret and service are reused.
+  Excess requests return 429 with `Retry-After: 60`; limiter errors return the generic
+  settings 503 without attempting a settings update. GET does not consume this limit.
+  This limits settings-row writes, not authentication traffic or all DB load: the
+  existing limiter itself still performs DB work for rejected attempts.
+- No migration, event-time calculation, notification ACL or delivery lock ordering is
+  changed. A short timer with missing current-period event history can conservatively
+  be cancelled even if started after ON. Never substitute claim creation time: that
+  would allow old OFF-time reminders to revive after a delayed poll. The new regression
+  first proves a fresh short timer has a valid lease and is eligible with its event,
+  deletes exactly that event in the isolated owner fixture, then verifies permanent
+  cancellation. Ordinary active-period transitions generate the event transactionally;
+  worker flags, preference OFF and absence of peers do not suppress that event.
+
+### Read-only event-history check before any shared/production application
+
+An operator must run the following SELECT in the separately approved preflight audit.
+This report does not authorize application or repair. Check the event trigger is enabled
+and inspect active timed periods for missing event history:
+
+```sql
+SELECT tgname, tgenabled
+FROM pg_catalog.pg_trigger
+WHERE tgrelid = 'public.profiles'::regclass
+  AND tgname IN ('track_profile_free_period', 'enqueue_member_free_notifications')
+  AND NOT tgisinternal;
+
+SELECT count(*) AS active_timed_periods,
+       count(*) FILTER (WHERE p.free_period_id IS NULL) AS missing_period_ids,
+       count(*) FILTER (WHERE NOT EXISTS (
+         SELECT 1 FROM public.member_free_events e
+         WHERE e.actor_user_id = p.id AND e.actor_period_id = p.free_period_id
+       )) AS missing_period_events
+FROM public.profiles p
+WHERE p.is_free IS TRUE AND p.free_until > now();
+```
+
+Expected: both triggers exist and are enabled for normal writes; both missing counts
+are zero. A nonzero count requires investigation of migration-era data, privileged
+cleanup/imports and trigger operation before rollout approval. No automatic backfill,
+timestamp fabrication, event deletion or bypass of the cutoff is permitted by this
+procedure. Record the finding and retain send denial where history is unavailable.
+Any future retention job must preserve history needed by active periods and delivery
+authorization. Actual shared/production counts remain unverified.
+
+### Follow-up validation and limits
+
+The added HTTP regressions cover rate exhaustion/reset and user/key independence,
+GET bypass, limiter failure without writes, stalled auth/rate/update deadlines, actual
+request disconnection propagating to the wrapped fetch, and GET reconciliation after
+an upstream update committed before its response was lost. Full-ledger fresh/upgrade
+tests also exercise the real existing rate-limiter RPC and missing-event cancellation.
+
+| Follow-up check | Result / local evidence |
+| --- | --- |
+| Notification settings HTTP/service | 10 passed; `p2-targeted-final.log` |
+| Settings + existing deadline/group/composition regressions | 44 passed; `p2-api-final.log` |
+| Full offline suite | 499 passed, no failures/cancellations/skips; `p2-offline.log` |
+| Full-ledger fresh + populated 41-to-44 upgrade | 12 passed; `p2-integration.log` |
+| Existing DB suite | 7/7 passed; `p2-db.log` |
+| Managed logout / three worker delivery fault profiles | 4 passed; `p2-worker.log`; real isolated Auth/PostgREST/Express and mocked Expo, with `IMAHIMA_CURRENT_LOGOUT_WORKER_FAULTS_ONLY=1` |
+| Typecheck | Passed; `p2-typecheck-final.log` |
+| Lint | Passed without warnings after combining duplicate test imports; `p2-lint-final.log` |
+| Migration verification | All 44 sources and ledger unchanged from PR commit `638e3ec`; ledger verified |
+
+Evidence above is under `.runtime/issue72-review/` and is not part of the source changes.
+The initial typecheck exposed different local root/server Supabase SDK versions in a
+new test. The test now explicitly exercises their shared runtime RPC boundary; no
+production dependency or API type was weakened. The follow-up self-review checked
+auth-derived rate keys, valid-PATCH-only counting, GET bypass, failure paths without
+settings writes, late completions without duplicate responses, unchanged event-time
+logic and original migration sources. No DB/RPC/RLS/GRANT changes are introduced.
+All follow-up checks listed above passed. No unresolved commit-blocking issue was
+found in the self-review. The work remains uncommitted for the requested review.
+
+Real-device/provider delivery, frontend unknown-outcome UI and actual production
+inventory/latency/load remain unverified. No commit, Push, PR update, shared/production
+DB application, production Push enablement or merge is part of this follow-up.
