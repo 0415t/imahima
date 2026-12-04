@@ -69,6 +69,22 @@ See [native LOGIN setup](native-login-setup.md) for secret export and future Rai
 [new DB provisioning](supabase-provisioning.md) for the 41-migration bootstrap. Starting the service does not
 apply migrations, create LOGINs, or change the bootstrap checkpoint. Keep notification workers off.
 
+## Search indexing during development
+
+`WEB_NOINDEX` is a server runtime variable, independent of `NODE_ENV` and the Web build.
+When unset or set to `true`, Web responses include `X-Robots-Tag: noindex, nofollow`.
+Only the exact value `false` disables this header; empty or invalid values retain noindex.
+This also covers static assets and Web 404 responses, including HEAD requests. `/api` responses
+are handled before Web serving and are unaffected. No blanket `robots.txt` Disallow is added.
+Noindex is a crawler directive, not authentication or access control.
+
+For formal release, after approval set `WEB_NOINDEX=false` in the production service and restart
+or deploy it through the normal approved process. Verify that GET/HEAD responses for `/`,
+`/sign-in` and a missing Web page have no `X-Robots-Tag`, and that `/api/health` remains healthy.
+To restore noindex, remove the variable or set it to `true` and restart/deploy again.
+Changing this variable needs no Web rebuild; already indexed pages may take time to disappear
+after crawlers revisit them. Local Expo development serving does not use the Express middleware.
+
 ## API path changes
 
 All routes moved under `/api`; the old paths are removed (404).
