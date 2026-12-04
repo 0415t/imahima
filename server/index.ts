@@ -9,6 +9,7 @@ import {
 } from './jobs/free-end-notifications';
 import { createAuthorizedNotificationSender, controlledTestDeliveryPolicy } from './services/notification-delivery';
 import { groupService } from './services/groups';
+import { notificationSettingsService } from './notification-settings';
 import { chatService } from './services/chat';
 import { serverSupabase } from './services/supabase';
 import { createDeviceVerifierPool, deviceVerifierRouter, logoutRecoveryRouter, notificationSessionAuthenticator, notificationSessionExtender } from './device-verifier';
@@ -85,7 +86,9 @@ const app = createApp({
     return { isFree: row?.is_free ?? null, freeUntil: row?.free_until ?? null, error };
   },
   extendIsFreeFromNotification: notificationSessionExtender(verifierPool),
-}, groups, chatService(serverSupabase, groups), undefined, deviceVerifier, recoveryRouter, { webRoot });
+}, groups, chatService(serverSupabase, groups), undefined, deviceVerifier, recoveryRouter, {
+  webRoot, notificationSettings: notificationSettingsService(serverSupabase, getUserId),
+});
 const port = Number(process.env.PORT ?? 3000);
 
 const server = app.listen({ port, ...(process.env.HOST ? { host: process.env.HOST } : {}) }, () => {
@@ -188,13 +191,14 @@ if (chatNotificationOptions) {
       return { claims, error };
     },
     validateNotification: async (id, lease, signal) => {
-      const { data, error } = await serverSupabase.rpc('validate_chat_message_notification', {
+      const { data, error } = await serverSupabase.rpc('validate_chat_message_notification_v2', {
         p_notification: id, p_lease_token: lease,
       }).abortSignal(signal);
       const row = Array.isArray(data) ? data[0] : data;
       return { validation: row ? {
         owned: row.owned === true, stillValid: row.still_valid === true,
         senderName: typeof row.sender_name === 'string' ? row.sender_name : 'メンバー',
+        groupName: typeof row.group_name === 'string' ? row.group_name : 'グループ',
         messageBody: typeof row.message_body === 'string' ? row.message_body : null,
         remainingMs: Number(row.remaining_ms), expiration: Number(row.expiration),
       } : null, error };

@@ -230,8 +230,10 @@ export async function runProvisioning(client, {mode,target,resume=false,onProgre
   requireCondition(modes.includes(mode), 'INVALID_MODE');
   requireCondition(/^[a-z]{20}$/.test(target?.projectRef ?? '') && target.projectRef!==developmentRef,
     'FORBIDDEN_PROJECT_REF');
-  const migrations = loadMigrationLedger();
-  requireCondition(migrations.length===41, 'EXPECTED_41_MIGRATIONS');
+  // This reviewed bootstrap remains pinned to its original 41 migrations.
+  // Feature migrations require a separately reviewed rollout, never automatic apply.
+  const migrations = loadMigrationLedger().slice(0,41);
+  requireCondition(migrations.length===41 && migrations.at(-1).version==='20261212000000', 'EXPECTED_41_MIGRATIONS');
   const ledgerHash = hash(JSON.stringify(migrations.map(m=>[m.version,m.name,m.sourceSha256,m.dependsOn])));
   await identity(client,target);
   const locked = (await client.query('SELECT pg_try_advisory_lock($1,$2) AS locked',lockKey)).rows[0].locked;

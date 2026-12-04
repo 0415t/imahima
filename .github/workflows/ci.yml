@@ -107,6 +107,9 @@ jobs:
       - name: Timer HTTP regression on historical and current full schema
         shell: bash
         run: node --test --test-reporter=tap tests/test-custom-free-timer-integration.mjs | tee signup-timer-results.tap
+      - name: Issue 72 full-ledger rebuild and populated upgrade
+        shell: bash
+        run: node --import tsx --test --test-reporter=tap tests/test-issue72-integration.mjs | tee issue72-results.tap
       - name: Isolated provisioning, failures and safe resume
         shell: bash
         run: npm run test:provisioning | tee provisioning-results.tap
@@ -121,6 +124,7 @@ jobs:
           path: |
             signup-results.tap
             signup-timer-results.tap
+            issue72-results.tap
             provisioning-results.tap
             native-login-results.tap
           if-no-files-found: error

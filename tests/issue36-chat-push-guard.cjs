@@ -105,7 +105,7 @@ globalThis.fetch = async (input, init) => {
     }
     await new Promise(resolve => { release = resolve; process.send?.({type:'authorization-held'}); });
   }
-  const isValidate = url.pathname === '/rest/v1/rpc/validate_chat_message_notification';
+  const isValidate = url.pathname === '/rest/v1/rpc/validate_chat_message_notification_v2';
   const notificationId = isValidate ? JSON.parse(init.body).p_notification : undefined;
   if (notificationId && notificationId === process.env.ISSUE36_BARRIER_ID && ++validates === 2) {
     await new Promise((resolve,reject)=>{

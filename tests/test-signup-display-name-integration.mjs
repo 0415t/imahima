@@ -107,6 +107,13 @@ for (const upgrade of [false, true]) {
                 const privacy = loadMigrationLedger().find(m => m.version === '20261212000000');
                 stack.query('begin; set local role postgres;\n' + transactionBody(privacy.sql) + '\ncommit;');
                 versions.push(privacy.version);
+                assert.deepEqual(versions, loadMigrationLedger().slice(0, 41).map(m => m.version));
+                // Keep migration 40/41's historical assertions, then exercise
+                // display-name updates against every later feature migration.
+                for (const feature of loadMigrationLedger().slice(41)) {
+                    stack.query('begin; set local role postgres;\n' + transactionBody(feature.sql) + '\ncommit;');
+                    versions.push(feature.version);
+                }
                 assert.deepEqual(versions, loadMigrationLedger().map(m => m.version));
                 assert.equal(stack.query('select jsonb_agg(to_jsonb(p) order by id) from public.profiles p'), beforeData);
                 assert.equal(stack.query(privacyData), beforePrivacy, 'Migration 41 changed stored profile/users/chat data');

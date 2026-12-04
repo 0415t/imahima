@@ -57,7 +57,7 @@ describe('Group API authorization and contracts', () => {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   it('requires authentication on every route', async () => {
-    for (const [path, method] of [['', 'GET'], ['', 'POST'], ['/join', 'POST'], [`/${roomId}/members`, 'GET'], [`/${roomId}/invite-code`, 'GET'], [`/${roomId}/members/me`, 'DELETE']]) {
+    for (const [path, method] of [['', 'GET'], ['', 'POST'], ['/join', 'POST'], [`/${roomId}/members`, 'GET'], [`/${roomId}/invite-code`, 'GET'], [`/${roomId}/members/me`, 'DELETE'], [`/${roomId}`, 'PATCH']]) {
       assert.equal((await fetch(base + path, { method })).status, 401);
     }
     assert.equal(calls.length, 0); assert.equal(rateCalls.length, 0);
@@ -72,8 +72,22 @@ describe('Group API authorization and contracts', () => {
     assert.equal(calls[0].args.user_id, undefined);
   });
   it('rejects empty and overlong names', async () => {
-    for (const name of ['', '   ', 'x'.repeat(101)]) assert.equal((await request('', 'POST', { name })).status, 400);
+    for (const name of ['', '   ', 'x'.repeat(31)]) assert.equal((await request('', 'POST', { name })).status, 400);
     assert.equal(calls.length, 0);
+  });
+  it('accepts 30 Unicode code points and rejects 31 for create and rename', async () => {
+    for (const [path, method] of [['', 'POST'], [`/${roomId}`, 'PATCH']]) {
+      assert.ok((await request(path, method, { name: '\u{1f600}'.repeat(30) })).ok);
+      assert.equal((await request(path, method, { name: '\u{1f600}'.repeat(31) })).status, 400);
+      assert.equal((await request(path, method, { name: '\ud800' })).status, 400);
+      assert.equal((await request(path, method, { name: 'name\0' })).status, 400);
+    }
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].operation, 'rename');
+  });
+  it('permits invitation retrieval for any authenticated member', async () => {
+    assert.equal((await request(`/${roomId}/invite-code`)).status, 200);
+    assert.equal(calls[0].operation, 'invite');
   });
   it('returns safe JSON for malformed bodies', async () => {
     const response = await fetch(base, { method: 'POST', headers: { Authorization: 'Bearer test-token', 'Content-Type': 'application/json' }, body: '{bad' });
@@ -102,14 +116,14 @@ describe('Group API authorization and contracts', () => {
   });
   it('checks membership before members, invitation retrieval and leave', async () => {
     deps.isMember = async () => false;
-    for (const [path, method] of [[`/${roomId}/members`, 'GET'], [`/${roomId}/invite-code`, 'GET'], [`/${roomId}/members/me`, 'DELETE']]) {
+    for (const [path, method] of [[`/${roomId}/members`, 'GET'], [`/${roomId}/invite-code`, 'GET'], [`/${roomId}/members/me`, 'DELETE'], [`/${roomId}`, 'PATCH']]) {
       assert.equal((await request(path, method)).status, 404);
     }
     assert.equal(calls.length, 0);
   });
-  it('propagates creator-only invite authorization from the transactional RPC', async () => {
+  it('propagates transactional rename authorization from the transactional RPC', async () => {
     deps.execute = async () => ({ status: 403, data: { error: 'Creator access required' } });
-    assert.equal((await request(`/${roomId}/invite-code`)).status, 403);
+    assert.equal((await request(`/${roomId}`, 'PATCH', { name: 'New name' })).status, 403);
   });
   it('serves authorized members without an environment feature flag', async () => {
     const response = await request(`/${roomId}/members`);

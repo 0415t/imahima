@@ -27,6 +27,7 @@ for (const enabled of [false, true]) {
       'dotenv/config': {}, './startup-check': {}, './web': { webRootFromEnv: () => 'dist', assertWebRoot() {} },
       './services/supabase': { serverSupabase: sdk },
       './device-verifier': { notificationSessionExtender: () => async () => ({ status: 503 }) },
+      './notification-settings': { notificationSettingsService: () => ({}) },
       './services/groups': { groupService: (client: unknown, identity: unknown) => {
         assert.equal(client, sdk); assert.equal(typeof identity, 'function'); return groups;
       } },

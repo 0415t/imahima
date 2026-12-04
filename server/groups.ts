@@ -4,7 +4,7 @@ import { authenticate } from './auth';
 import { clientAddress } from './client-ip';
 import { requestStep } from './timeouts';
 
-export type GroupOperation = 'create' | 'join' | 'list' | 'members' | 'leave' | 'invite';
+export type GroupOperation = 'create' | 'join' | 'list' | 'members' | 'leave' | 'invite' | 'rename';
 export type GroupResult = { status: number; data: unknown };
 export type GroupDependencies = {
   getUserId: (token: string) => Promise<{ userId: string | null; error: unknown | null }>;
@@ -34,7 +34,7 @@ export function groupRouter(deps: GroupDependencies) {
     } catch { if (!res.headersSent && !res.destroyed) res.status(503).json({ error: 'Authentication unavailable' }); }
   });
 
-  const route = (method: 'get' | 'post' | 'delete', path: string, operation: GroupOperation) => {
+  const route = (method: 'get' | 'post' | 'delete' | 'patch', path: string, operation: GroupOperation) => {
     router[method](path, async (req, res) => {
       try {
         const userId = res.locals.userId as string;
@@ -55,10 +55,11 @@ export function groupRouter(deps: GroupDependencies) {
           }
         }
         const args: Record<string, unknown> = { room_id: roomId };
-        if (operation === 'create') {
+        if (operation === 'create' || operation === 'rename') {
           const name = req.body?.name;
-          if (typeof name !== 'string' || !name.trim() || [...name.trim()].length > 100) {
-            res.status(400).json({ error: 'Name must contain 1 to 100 characters' }); return;
+          if (typeof name !== 'string' || !name.trim() || name.includes('\0') || [...name.trim()].length > 30 ||
+              /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(name)) {
+            res.status(400).json({ error: 'Name must contain 1 to 30 code points' }); return;
           }
           args.name = name.trim();
         }
@@ -93,6 +94,7 @@ export function groupRouter(deps: GroupDependencies) {
   route('get', '/', 'list');
   route('get', '/:id/members', 'members');
   route('get', '/:id/invite-code', 'invite');
+  route('patch', '/:id', 'rename');
   route('delete', '/:id/members/me', 'leave');
   return router;
 }

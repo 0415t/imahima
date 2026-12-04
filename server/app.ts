@@ -3,6 +3,7 @@ import { groupRouter, type GroupDependencies } from './groups';
 import { chatRouter, isChatPath, type ChatDependencies } from './chat';
 import { requestDeadline } from './timeouts';
 import { webStatic } from './web';
+import { notificationSettingsRouter, type NotificationSettingsDependencies } from './notification-settings';
 
 export type AvailabilityDependencies = {
   getUserId: (accessToken: string) => Promise<{ userId: string | null; error: unknown | null }>;
@@ -32,7 +33,7 @@ export function createApp(
   requestTimeoutMs?: number,
   deviceVerifier?: Router,
   logoutRecovery?: Router,
-  options: { webRoot?: string } = {}
+  options: { webRoot?: string; notificationSettings?: NotificationSettingsDependencies } = {}
 ) {
   // All API routes live on this router, which is mounted at /api. Inside it, req.path
   // has no /api prefix, so the /groups path checks below keep matching.
@@ -49,6 +50,7 @@ export function createApp(
   app.use((_request, response, next) => { if (!response.headersSent && !response.destroyed) next(); });
   if (chat) app.use('/groups', chatRouter(chat));
   if (groups) app.use('/groups', groupRouter(groups));
+  if (options.notificationSettings) app.use('/profiles/me/notification-settings', notificationSettingsRouter(options.notificationSettings));
 
 
   app.get('/health', (_request, response) => {
@@ -291,6 +293,13 @@ export function createApp(
 
   const groupParseError: ErrorRequestHandler = (error, request, response, next) => {
     if (response.headersSent || response.destroyed) return;
+    if (/^\/profiles\/me\/notification-settings(?:\/|$)/i.test(request.path)) {
+      const status = error?.status === 413 ? 413 : error?.status === 400 ? 400 : 503;
+      response.set('Cache-Control', 'no-store').status(status).json({
+        error: status === 413 ? 'Request too large' : status === 400 ? 'Invalid JSON body' : 'Notification settings unavailable',
+      });
+      return;
+    }
     if (!/^\/groups(?:\/|$)/i.test(request.path)) { next(error); return; }
     const status = error?.status === 413 ? 413 : error?.status === 400 ? 400 : 503;
     if (chat && isChatPath(request.path)) {

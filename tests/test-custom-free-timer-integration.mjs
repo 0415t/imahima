@@ -39,7 +39,8 @@ for (const scenario of ['fresh-39', 'upgrade-38-to-39', 'fresh-current']) {
   const migrations = scenario === 'fresh-current' ? loadMigrationLedger() : historicalMigrations;
   const latest = migrations.at(-1);
   // Current ledger: 40 changes Auth's body; 41 passes the verified actor in four chat
-  // bodies. Their identity/security and all timer/notification bodies still compare.
+  // bodies. The additive Issue 72 v2 RPC is verified by its own integration test;
+  // all pre-existing signatures/security/bodies still compare across the last migration.
   const securitySql = scenario === 'fresh-current'
     ? originalSecuritySql.replace("case when p.oid in (", `case when p.oid in (
         'public.handle_new_user()'::regprocedure,
@@ -47,6 +48,7 @@ for (const scenario of ['fresh-39', 'upgrade-38-to-39', 'fresh-current']) {
         'public.chat_delete_message(uuid,uuid,uuid)'::regprocedure,
         'public.chat_list_messages(uuid,uuid,integer,jsonb)'::regprocedure,
         'public.chat_list_message_events(uuid,uuid,text,integer,jsonb)'::regprocedure) or p.oid in (`)
+        .replace("and p.prokind='f'", "and p.prokind='f' and p.proname<>'validate_chat_message_notification_v2'")
     : originalSecuritySql;
   test(`custom timer: ${scenario}, real Auth/HTTP/DB`, { timeout: 420000 }, async t => {
     const report = { scenario, baseHead: execFileSync('git', ['rev-parse', 'HEAD'], { env: cleanEnv, encoding: 'utf8' }).trim(),

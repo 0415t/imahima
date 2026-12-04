@@ -269,7 +269,7 @@ test('Real Supabase and Express notification workers to mocked Expo', {timeout:4
       await request(config.url,'/rest/v1/chat_message_notifications?select=id',{jwt:auth.eligible.jwt,status:failureStatuses});
       const paths={
         claim_chat_message_notifications:{},
-        validate_chat_message_notification:{p_notification:randomUUID(),p_lease_token:randomUUID()},
+        validate_chat_message_notification_v2:{p_notification:randomUUID(),p_lease_token:randomUUID()},
         complete_chat_message_notification:{p_notification:randomUUID(),p_lease_token:randomUUID(),p_status:'cancelled'},
       };
       for(const [name,body] of Object.entries(paths)) {
@@ -318,17 +318,18 @@ test('Real Supabase and Express notification workers to mocked Expo', {timeout:4
         assert.equal(message.expiration,Math.floor(Date.parse(row.expires_at)/1000));
         const stored=stack.query(`SELECT body FROM public.messages WHERE id=${sqlLiteral(row.message_id)};`);
         const actor=/^(idempotent|rapid [123])$/.test(stored)?'off':'sender';
-        assert.equal(message.body,actor+': '+stored);
+        const groupName=stack.query(`SELECT room_name FROM public.rooms WHERE id=${sqlLiteral(row.room_id)};`);
+        assert.equal(message.body,groupName+' / '+actor+': '+stored);
         assert.deepEqual(message.data,{version:1,type:'chat_message',roomId:row.room_id,messageId:row.message_id,notificationId:row.id});
         assert.equal(row.accepted_count,1);
         assert.equal(row.attempts,1);
       }
       for(const path of ['/auth/v1/token','/auth/v1/user','/rest/v1/rpc/chat_send_message',
-        '/rest/v1/rpc/claim_chat_message_notifications','/rest/v1/rpc/validate_chat_message_notification',
+        '/rest/v1/rpc/claim_chat_message_notifications','/rest/v1/rpc/validate_chat_message_notification_v2',
         '/rest/v1/rpc/authorize_notification_delivery','/rest/v1/rpc/complete_chat_message_notification']){
         assert.ok(config.traffic.get(path+' 200')>0,`Missing real upstream success: ${path}`);
       }
-      assert.ok(config.traffic.get('/rest/v1/rpc/validate_chat_message_notification 200') >= good.size*2+2);
+      assert.ok(config.traffic.get('/rest/v1/rpc/validate_chat_message_notification_v2 200') >= good.size*2+2);
       assert.equal(config.traffic.get('/rest/v1/rpc/complete_chat_message_notification 200'),good.size);
       console.log(JSON.stringify({isolatedServices:['PostgreSQL 17','GoTrue','PostgREST','Express','chat Push worker'],
         mockedExpoSends:observed.length,externalNetworkAttempts:0,loaderIpcBlocked,guardRejectionProbesPassed:true,
