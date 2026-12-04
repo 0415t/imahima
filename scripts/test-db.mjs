@@ -37,6 +37,8 @@ const required = {
   'custom_free_timer.test.sql': 7,
 };
 const deferred = {
+  'issue72_groups.test.sql': 'Required CI: full ledger rebuild and 41-migration upgrade; tests/test-issue72-integration.mjs',
+  'issue72_notification_settings.test.sql': 'Required CI: full ledger and real notification leases; tests/test-issue72-integration.mjs',
   'profile_read_permissions.test.sql': 'Required backend-signup CI: full ledger, real roles and Auth; npm run test:signup',
   'extend_from_notification.test.sql': '通知からの延長RPCとAuth互換fixture',
   'free_end_notification_claims.test.sql': '終了前通知claimとAuth互換fixture',

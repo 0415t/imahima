@@ -26,6 +26,7 @@ test('entrypoint rejects invalid max attempts before listening or claiming', () 
       './services/notification-delivery': require('../server/services/notification-delivery.ts'),
       './jobs/free-end-notifications': {},
       './jobs/chat-message-notifications': require('../server/jobs/chat-message-notifications.ts'),
+      './notification-settings': { notificationSettingsService: () => ({}) },
       './services/groups': { groupService: () => ({}) },
       './services/chat': { chatService: () => ({}) },
       './jobs/member-free-notifications': { ...require('../server/jobs/member-free-notifications.ts'), createMemberFreeNotificationPoller: () => ({ start: noop }) },
@@ -48,6 +49,7 @@ function runEntrypoint({ supabase = {}, poller, server = {}, listeners = {}, ...
     './services/notification-delivery': require('../server/services/notification-delivery.ts'),
     './jobs/free-end-notifications': {},
     './jobs/chat-message-notifications': require('../server/jobs/chat-message-notifications.ts'),
+    './notification-settings': { notificationSettingsService: () => ({}) },
     './services/groups': { groupService: () => ({}) },
     './services/chat': { chatService: () => ({}) },
     './jobs/member-free-notifications': {
@@ -168,6 +170,7 @@ function runChatEntrypoint(env, supabase = {}) {
     './services/supabase': { serverSupabase: supabase },
     './services/notifications': { createPushNotificationService: () => ({ sendPushNotifications: noop }) },
     './services/notification-delivery': require('../server/services/notification-delivery.ts'),
+    './notification-settings': { notificationSettingsService: () => ({}) },
     './services/groups': { groupService: () => ({}) }, './services/chat': { chatService: () => ({}) },
     './jobs/free-end-notifications': {}, './jobs/member-free-notifications': {},
     './jobs/chat-message-notifications': { ...require('../server/jobs/chat-message-notifications.ts'),
@@ -199,7 +202,7 @@ test('chat entrypoint wires the claim, authorization and completion RPCs', async
   await f.deps.claimNotifications(signal); await f.deps.validateNotification('id', 'lease', signal);
   await f.deps.sendAuthorized('id', 'lease', { title: 'test', body: 'test' }, signal);
   await f.deps.completeNotification('id', 'lease', 'sent', 'safe', 2, signal);
-  assert.deepEqual(calls.map(c => c.name), ['claim_chat_message_notifications', 'validate_chat_message_notification', 'authorize_notification_delivery', 'complete_chat_message_notification']);
+  assert.deepEqual(calls.map(c => c.name), ['claim_chat_message_notifications', 'validate_chat_message_notification_v2', 'authorize_notification_delivery', 'complete_chat_message_notification']);
   assert.equal(calls[0].args.p_max_attempts, 4); assert.equal(calls[3].args.p_accepted_count, 2);
   assert.equal(calls[0].args.p_limit, 1); assert.equal(calls[0].args.p_lease_seconds, 120);
 });

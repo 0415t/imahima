@@ -24,14 +24,16 @@ export function requestStep<T>(work: () => PromiseLike<T>): Promise<T> {
 
 export function requestDeadline(milliseconds: number = TIMEOUTS.request): RequestHandler {
   return (req, res, next) => {
-    if (!/^\/groups(?:\/|$)/i.test(req.path)) { next(); return; }
+    const settings = /^\/profiles\/me\/notification-settings(?:\/|$)/i.test(req.path);
+    if (!settings && !/^\/groups(?:\/|$)/i.test(req.path)) { next(); return; }
     const chat = /^\/groups\/[^/]+\/(?:messages|message-events)(?:\/|$)/i.test(req.path);
     const controller = new AbortController();
     const stop = () => controller.abort(cancelled());
     const timer = setTimeout(() => {
       stop();
       if (res.headersSent || res.destroyed) return;
-      res.set('Cache-Control', 'no-store').status(503).json(chat
+      res.set('Cache-Control', 'no-store').status(503).json(settings
+        ? { error: 'Notification settings unavailable' } : chat
         ? { error: 'Chat service unavailable', code: 'CHAT_UNAVAILABLE' }
         : { error: 'Group service unavailable' });
     }, milliseconds);

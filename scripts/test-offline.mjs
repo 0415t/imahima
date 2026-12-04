@@ -21,6 +21,7 @@ const files = [
   'tests/test-member-free-transport.ts',
   'tests/test-migration-ledger.mjs',
   'tests/test-notification-runtime.ts',
+  'tests/test-notification-settings.ts',
   'tests/test-profile-toggle.ts',
   'tests/test-push-notification-service.ts',
   'tests/test-review13.ts',
@@ -31,6 +32,7 @@ const files = [
 ];
 
 const excluded = {
+  'tests/test-issue72-integration.mjs': ['Integration', 'Required CI: full ledger rebuild/upgrade, preference and group authorization regression'],
   'tests/test-provisioning.mjs': ['Integration', 'Required signup CI: isolated provisioning, failure rollback and safe resume; npm run test:provisioning'],
   'tests/test-native-logins.mjs': ['Integration', 'Required signup CI: isolated native LOGIN atomicity, privileges and real TLS; npm run test:native-logins'],
   'tests/test-signup-display-name-integration.mjs': ['Integration', 'Required CI: isolated real Auth/PostgREST and all ledger migrations; npm run test:signup'],

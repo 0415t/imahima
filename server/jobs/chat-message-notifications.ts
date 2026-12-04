@@ -6,7 +6,7 @@ export type ChatMessageClaim = {
   notificationId: string; roomId: string; messageId: string; recipientUserId: string; leaseToken: string;
 };
 export type ChatMessageValidation = {
-  owned: boolean; stillValid: boolean; senderName: string; messageBody: string | null;
+  owned: boolean; stillValid: boolean; senderName: string; groupName: string; messageBody: string | null;
   remainingMs: number; expiration: number;
 };
 export type ChatMessageNotificationDependencies = {
@@ -49,7 +49,7 @@ function preview(value: string, maximum: number, fallback: string, byteBudget: n
 export function chatMessagePushMessage(claim: ChatMessageClaim, validation: ChatMessageValidation): PushMessage {
   return {
     title: 'imahima',
-    body: `${preview(validation.senderName, 40, 'メンバー', 400)}: ${preview(validation.messageBody ?? '', 80, '新しいメッセージ', 2400)}`,
+    body: `${preview(validation.groupName, 30, 'グループ', 400)} / ${preview(validation.senderName, 40, 'メンバー', 400)}: ${preview(validation.messageBody ?? '', 80, '新しいメッセージ', 2000)}`,
     expiration: validation.expiration,
     data: { version: 1, type: 'chat_message', roomId: claim.roomId, messageId: claim.messageId, notificationId: claim.notificationId },
   };

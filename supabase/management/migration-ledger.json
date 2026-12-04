@@ -744,6 +744,63 @@
           "Verify chat clients accept sender null while retaining message bodies and history"
         ]
       }
+    },
+    {
+      "version": "20261213000000",
+      "name": "issue72_groups",
+      "file": "20261213000000_issue72_groups.sql",
+      "dependsOn": [
+        "20261212000000"
+      ],
+      "gitBlob": "570d4b562a54a168b4b58c569f60fee9f52afd9a",
+      "sourceSha256": "5b4319dd9e7641a8fc014e7597762ba153527504ae61bf82d4c1e793ba7437b4",
+      "sharedHistorySha256": null,
+      "apply": {
+        "role": "postgres",
+        "transaction": "required",
+        "preconditions": [
+          "Apply the previous full ledger first; isolated tests required before separately approved shared/production rollout",
+          "Keep production Push disabled; see docs/issue72-backend.md for rollout and rollback conditions"
+        ]
+      }
+    },
+    {
+      "version": "20261214000000",
+      "name": "issue72_notification_settings",
+      "file": "20261214000000_issue72_notification_settings.sql",
+      "dependsOn": [
+        "20261213000000"
+      ],
+      "gitBlob": "23ec17dd6949be134c79844539928ea34805afde",
+      "sourceSha256": "4a19bf517b7a2b5edcd6e28b1704c715d87f7fe5aac9f8fcb205a27128bca196",
+      "sharedHistorySha256": null,
+      "apply": {
+        "role": "postgres",
+        "transaction": "required",
+        "preconditions": [
+          "Apply the previous full ledger first; isolated tests required before separately approved shared/production rollout",
+          "Keep production Push disabled; see docs/issue72-backend.md for rollout and rollback conditions"
+        ]
+      }
+    },
+    {
+      "version": "20261215000000",
+      "name": "issue72_chat_notification_group",
+      "file": "20261215000000_issue72_chat_notification_group.sql",
+      "dependsOn": [
+        "20261214000000"
+      ],
+      "gitBlob": "ec13325300e3348682c22d5680433782df9c2573",
+      "sourceSha256": "9dfde686603d31674c9ab2fea709b735ceb7f06b73b2aa4c9aa33f77bd18563b",
+      "sharedHistorySha256": null,
+      "apply": {
+        "role": "postgres",
+        "transaction": "required",
+        "preconditions": [
+          "Apply the previous full ledger first; isolated tests required before separately approved shared/production rollout",
+          "Keep production Push disabled; see docs/issue72-backend.md for rollout and rollback conditions"
+        ]
+      }
     }
   ]
 }

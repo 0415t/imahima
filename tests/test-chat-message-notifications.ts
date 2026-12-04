@@ -6,7 +6,7 @@ import { chatMessagePushMessage, createChatMessageNotificationPoller, parseChatN
 import { createPushNotificationService, PushSendError, type PushClient } from '../server/services/notifications';
 
 const claim: ChatMessageClaim = { notificationId: 'n', roomId: 'room', messageId: 'message', recipientUserId: 'recipient', leaseToken: 'lease' };
-const valid: ChatMessageValidation = { owned: true, stillValid: true, senderName: '太郎', messageBody: 'こんにちは', remainingMs: 100_000, expiration: Math.floor(Date.now() / 1000) + 300 };
+const valid: ChatMessageValidation = { owned: true, stillValid: true, senderName: '太郎', groupName: 'Friends', messageBody: 'こんにちは', remainingMs: 100_000, expiration: Math.floor(Date.now() / 1000) + 300 };
 const result = (sent: number) => ({ sent, error: sent ? null : new PushSendError({ temporary: 1, permanent: 0, unknown: 0 }), failures: { temporary: sent ? 0 : 1, permanent: 0, unknown: 0 } });
 function fixture(overrides: Partial<ChatMessageNotificationDependencies> = {}) {
   let claimed = false;
@@ -83,7 +83,7 @@ describe('chat message Push', () => {
   it('sends a bounded grapheme preview and a versioned group-chat routing contract', () => {
     const family = '👨‍👩‍👧‍👦';
     const m = chatMessagePushMessage(claim, { ...valid, senderName: '\u202e太郎\n', messageBody: family.repeat(81) });
-    assert.equal(m.body, `太郎: ${family.repeat(80)}…`);
+    assert.equal(m.body, `Friends / 太郎: ${family.repeat(80)}…`);
     assert.deepEqual(m.data, { version: 1, type: 'chat_message', roomId: 'room', messageId: 'message', notificationId: 'n' });
     assert.equal(m.expiration, valid.expiration);
     assert.ok(Buffer.byteLength(JSON.stringify(m)) < 3500);
@@ -91,7 +91,13 @@ describe('chat message Push', () => {
   });
   it('bounds pathological combining sequences without splitting a grapheme', () => {
     const m = chatMessagePushMessage(claim, { ...valid, senderName: 'x' + '\u0301'.repeat(3000), messageBody: '\u0001\n' });
-    assert.equal(m.body, 'メンバー: 新しいメッセージ');
+    assert.equal(m.body, 'Friends / メンバー: 新しいメッセージ');
+  });
+  it('bounds legacy group names and removes control characters from notification copies', () => {
+    const m = chatMessagePushMessage(claim, { ...valid, groupName: '\u202e' + 'x'.repeat(100) + '\n' });
+    assert.equal(m.body, `${'x'.repeat(30)}… / 太郎: こんにちは`);
+    assert.ok(Buffer.byteLength(JSON.stringify(m)) < 3500);
+    assert.equal(valid.groupName, 'Friends');
   });
   it('accepts one device as recipient completion, deduplicating tokens', async () => {
     const f = fixture(); await createChatMessageNotificationPoller(f.deps).runOnce();

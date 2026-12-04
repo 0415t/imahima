@@ -66,8 +66,9 @@ function scram(password) {
 }
 
 async function verifyHistory(client,target) {
-  const ledger=loadMigrationLedger();
-  requireCondition(ledger.length===41,'NATIVE_EXPECTED_41');
+  // Preserve the reviewed 41-migration bootstrap/native-login contract.
+  const ledger=loadMigrationLedger().slice(0,41);
+  requireCondition(ledger.length===41 && ledger.at(-1).version==='20261212000000','NATIVE_EXPECTED_41');
   const history=(await client.query('SELECT version,name,statements FROM supabase_migrations.schema_migrations ORDER BY version')).rows;
   const byVersion=new Map(history.map(row=>[row.version,row]));
   requireCondition(history.length===41 && byVersion.size===41 && ledger.every(entry=>{
