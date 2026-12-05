@@ -20,6 +20,7 @@ const files = [
   'tests/test-member-free-review.mjs',
   'tests/test-member-free-transport.ts',
   'tests/test-migration-ledger.mjs',
+  'tests/test-incremental-migrations.mjs',
   'tests/test-notification-runtime.ts',
   'tests/test-notification-settings.ts',
   'tests/test-profile-toggle.ts',
@@ -32,6 +33,7 @@ const files = [
 ];
 
 const excluded = {
+  'tests/test-incremental-migrations-integration.mjs': ['Integration', 'Isolated PostgreSQL 17 incremental rollout, failure, resume and TLS; npm run test:incremental'],
   'tests/test-issue72-integration.mjs': ['Integration', 'Required CI: full ledger rebuild/upgrade, preference and group authorization regression'],
   'tests/test-provisioning.mjs': ['Integration', 'Required signup CI: isolated provisioning, failure rollback and safe resume; npm run test:provisioning'],
   'tests/test-native-logins.mjs': ['Integration', 'Required signup CI: isolated native LOGIN atomicity, privileges and real TLS; npm run test:native-logins'],
