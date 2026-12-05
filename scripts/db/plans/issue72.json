@@ -1,0 +1,131 @@
+{
+  "schemaVersion": 1,
+  "id": "issue72",
+  "baselineCount": 41,
+  "endCount": 44,
+  "ledgerSha256": "eaf4989d7896f65a94e8137900a7ba7548446348766bf126f759d0b1eb5c0d8c",
+  "baselineFunctions": [
+    {
+      "signature": "public.group_mvp_execute(text,uuid,jsonb)",
+      "bodySha256": "35ae0924b14705c60bd12926b0a8a64e176d8c571f1fe4d304fe676f1ba7109f",
+      "securityDefiner": false,
+      "language": "plpgsql",
+      "settings": [
+        "search_path=\"\""
+      ]
+    },
+    {
+      "signature": "public.complete_free_end_notification(uuid,uuid,text,text)",
+      "bodySha256": "e317ff8b28202adeee96138fd435712a2af5bd731cd07c18ba0257662cdaa3b3",
+      "securityDefiner": true,
+      "language": "plpgsql",
+      "settings": [
+        "search_path=\"\""
+      ]
+    },
+    {
+      "signature": "public.complete_member_free_notification(uuid,uuid,text,text,integer)",
+      "bodySha256": "480119e15042c0be1cb900cb8a74bd38fade861ff3a2d54e353d0dca6c74eee3",
+      "securityDefiner": true,
+      "language": "plpgsql",
+      "settings": [
+        "search_path=\"\""
+      ]
+    },
+    {
+      "signature": "public.authorize_notification_delivery(text,uuid,uuid,uuid)",
+      "bodySha256": "0c3fcf432bdf1800511eb6d29ba6a0fe44d073a9841e3d9715cde88e6644239f",
+      "securityDefiner": true,
+      "language": "plpgsql",
+      "settings": [
+        "search_path=\"\"",
+        "row_security=off",
+        "lock_timeout=1500ms"
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "version": "20261213000000",
+      "functions": [
+        {
+          "signature": "public.group_mvp_execute(text,uuid,jsonb)",
+          "bodySha256": "15400b69eefcf1c7f7499fe69de1b9e90ea5f9d9a5a2d4a50179b21722c3e74a",
+          "securityDefiner": false,
+          "language": "plpgsql",
+          "settings": [
+            "search_path=\"\""
+          ]
+        }
+      ],
+      "roomRename": true
+    },
+    {
+      "version": "20261214000000",
+      "functions": [
+        {
+          "signature": "public.notification_settings_for_user(uuid,jsonb)",
+          "bodySha256": "0051e6f3262e4d7e83efa94a06cdbea7614af0a9b2eee3cd7617e3f7f60b59c4",
+          "securityDefiner": true,
+          "language": "plpgsql",
+          "settings": [
+            "search_path=\"\"",
+            "row_security=off",
+            "lock_timeout=1500ms"
+          ]
+        },
+        {
+          "signature": "public.authorize_notification_delivery(text,uuid,uuid,uuid)",
+          "bodySha256": "5170a0d8d23933f3aa4f0177e3d199ee69fb90822a099fe795b50f5e2ebc5169",
+          "securityDefiner": true,
+          "language": "plpgsql",
+          "settings": [
+            "search_path=\"\"",
+            "row_security=off",
+            "lock_timeout=1500ms"
+          ]
+        },
+        {
+          "signature": "public.complete_free_end_notification(uuid,uuid,text,text)",
+          "bodySha256": "afa8576874409af0110dd9ee3d945f92d38c5a5310cf53b36ad0f9064b5fe1bf",
+          "securityDefiner": true,
+          "language": "plpgsql",
+          "settings": [
+            "search_path=\"\""
+          ]
+        },
+        {
+          "signature": "public.complete_member_free_notification(uuid,uuid,text,text,integer)",
+          "bodySha256": "716682ef02f40903a4d5296c4fd20f010a4047bb7e64891e17aa955edcb74c42",
+          "securityDefiner": true,
+          "language": "plpgsql",
+          "settings": [
+            "search_path=\"\""
+          ]
+        }
+      ],
+      "privateSettings": true,
+      "newFunctions": [
+        "public.notification_settings_for_user(uuid,jsonb)"
+      ]
+    },
+    {
+      "version": "20261215000000",
+      "functions": [
+        {
+          "signature": "public.validate_chat_message_notification_v2(uuid,uuid)",
+          "bodySha256": "206cc2e88f763ced2a56dd3ca40471f8b7892c4f7e589c2ecb2866649f7272f4",
+          "securityDefiner": true,
+          "language": "sql",
+          "settings": [
+            "search_path=\"\"",
+            "row_security=off"
+          ]
+        }
+      ],
+      "newFunctions": [
+        "public.validate_chat_message_notification_v2(uuid,uuid)"
+      ]
+    }
+  ]
+}

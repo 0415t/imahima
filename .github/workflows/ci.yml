@@ -116,6 +116,9 @@ jobs:
       - name: Native LOGIN atomicity, privileges and real TLS
         shell: bash
         run: npm run test:native-logins | tee native-login-results.tap
+      - name: Incremental migrations, failures, reconnect and real TLS
+        shell: bash
+        run: npm run test:incremental | tee incremental-results.tap
       - name: Save signup test results
         if: always()
         uses: actions/upload-artifact@v4
@@ -127,6 +130,7 @@ jobs:
             issue72-results.tap
             provisioning-results.tap
             native-login-results.tap
+            incremental-results.tap
           if-no-files-found: error
 
   web-build:
