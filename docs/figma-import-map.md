@@ -1,0 +1,92 @@
+# Figma取り込み基準
+
+この文書は、Figma「取り込み」ページと実装ファイルの対応、取り込み時の確定事項、後続の差分確認方法を記録する。記載した「予定」ファイルや部品は未作成であり、実装済みを示さない。
+
+## 基準情報
+
+| 項目 | 値 |
+|---|---|
+| Figmaファイル | [imahima](https://www.figma.com/design/shP8d8Pp23r9VCu647zkLJ/imahima?node-id=94-204) |
+| File key | `shP8d8Pp23r9VCu647zkLJ` |
+| 対象ページ | 取り込み (`94:204`) |
+| 基準コミット | [`4ad19227bfd1b5467bc5370797bf01811da3dd02`](https://github.com/0415t/imahima/commit/4ad19227bfd1b5467bc5370797bf01811da3dd02) |
+| Figma確認日 | 2026-12-05（前回事前調査。正確な時刻は記録なし） |
+| Figmaバージョン | MCPメタデータから取得できず |
+| 取り込み状況 | 未着手。既存画面・部品は下表で「既存基礎あり」と明記 |
+
+対象ページの直接の子はUI kit 1件と画面22件。画面番号07は存在しない。Figmaの変数定義・正確なフォント名・実際のPrototype接続は前回事前調査で取得できていない。画面名に付いた遷移ラベルだけを、確定済みの実遷移として扱わない。
+
+## 画面と実装の対応
+
+| Figma画面 | Node ID | 実装ファイル | 状況 |
+|---|---:|---|---|
+| UI kit | `94:205` | 既存: `constants/theme.ts`, `components/themed-text.tsx`, `components/themed-view.tsx`, `components/ui/icon-symbol*.tsx`。予定: 共通部品（下表） | 既存基礎あり。Figma基準への適用は未着手 |
+| 01 ログイン | `94:219` | `app/sign-in.tsx`, `lib/auth.ts` | 既存基礎あり。Figma取り込み未着手 |
+| 02 新規登録 | `94:240` | `app/sign-in.tsx`, `lib/auth.ts`, `lib/display-name.ts` | 既存基礎あり。同じ画面内の登録モード。Figma取り込み未着手 |
+| 03 メール認証待ち | `95:258` | 予定: `app/email-confirmation.tsx` | 未実装 |
+| 04 ホーム・暇OFF | `94:265` | `app/(tabs)/home.tsx` | 既存基礎あり。Figma取り込み未着手 |
+| 05 ホーム・暇ON | `94:284` | `app/(tabs)/home.tsx` | 既存基礎あり。状態差分として実装予定 |
+| 06 暇タイマー設定 | `94:303` | 予定: `app/timer-settings.tsx` | 未実装 |
+| 08 グループ一覧 | `94:328` | 予定: `app/(tabs)/groups/index.tsx` | 未実装 |
+| 09 グループ詳細 | `94:342` | 予定: `app/(tabs)/groups/[id].tsx` | 未実装 |
+| 10 グループ作成 | `94:374` | 予定: `app/(tabs)/groups/create.tsx` | 未実装 |
+| 11 グループ参加 | `94:393` | 予定: `app/(tabs)/groups/join.tsx` | 未実装 |
+| 12 グループ招待 | `94:413` | 予定: `app/(tabs)/groups/[id]/invite.tsx` | 未実装 |
+| 13 グループ設定（作成者） | `94:437` | 予定: `app/(tabs)/groups/[id]/settings.tsx` | 未実装。現在のメンバー状態も判定する |
+| 13 グループ設定（メンバー） | `95:378` | 予定: `app/(tabs)/groups/[id]/settings.tsx` | 未実装。権限状態の表示差分 |
+| 13 グループ退出確認 | `95:399` | 予定: `components/ui/confirm-dialog.tsx` | 未実装。共通確認UIとして実装予定 |
+| 14 グループチャット | `94:457` | 予定: `app/(tabs)/groups/[id]/chat.tsx` | 未実装 |
+| 14 グループチャット・Web | `95:305` | 予定: `app/(tabs)/groups/[id]/chat.tsx` | 未実装。同一画面のPC向けレイアウト |
+| 14 メッセージ削除確認 | `95:349` | 予定: `components/ui/confirm-dialog.tsx` | 未実装 |
+| 14 メッセージ削除確認・Web | `95:361` | 予定: `components/ui/confirm-dialog.tsx` | 未実装 |
+| 15 マイページ | `94:494` | 予定: `app/(tabs)/account.tsx` | 未実装 |
+| 16 プロフィール編集 | `94:524` | 予定: `app/(tabs)/account/profile.tsx`, `lib/display-name.ts` | 未実装。表示名は1〜30 Unicode code points |
+| 17 設定 | `94:547` | 予定: `app/(tabs)/account/settings.tsx` | 未実装 |
+| 18 ログアウト確認 | `94:586` | 予定: `components/ui/confirm-dialog.tsx`, `lib/logout.ts` | 未実装。既存ログアウト処理を再利用 |
+
+画面パスは現時点の候補。実装時にExpo Routerの画面遷移と既存認証ガードに合わせて確定する。
+
+## 共通コンポーネント対応
+
+| Figma要素 | 対応先 | 状況 |
+|---|---|---|
+| 色・文字・余白・角丸 | 既存 `constants/theme.ts` と `components/themed-*` をFigma基準に更新 | 既存基礎あり。デザイントークン未確定 |
+| アイコン | 既存 `components/ui/icon-symbol.tsx`, `icon-symbol.ios.tsx` とアセット | 既存基礎あり。Figmaアイコンとの照合未着手 |
+| Primary / Secondary / Outline / Dangerボタン | 予定: `components/ui/button.tsx` | 未実装 |
+| 入力欄 | 予定: `components/ui/text-field.tsx` | 未実装。ログイン画面には画面内の入力欄あり |
+| On/Offスイッチ | 予定: `components/ui/switch.tsx` | 未実装 |
+| グループカード | 予定: `components/groups/group-card.tsx` | 未実装 |
+| ヘッダー・画面枠・タブナビゲーション | 既存 `app/(tabs)/_layout.tsx` を更新、予定: `components/navigation/*` | 既存の認証ガードあり。Figmaナビゲーション未実装 |
+| ローディング・エラー・空データ | 画面ごとの既存状態を活用し、必要な共通表示を `components/ui/*` に追加 | 画面単位の基礎あり。共通部品は未実装 |
+| 確認ダイアログ | 予定: `components/ui/confirm-dialog.tsx` | 未実装 |
+| チャットレイアウト・メッセージ・入力欄 | 予定: `components/chat/*` | 未実装。PC用レイアウトも同じ機能画面内で対応 |
+
+UI kitの注記は8px間隔、16px角丸、390×844を基準とする。スクリーンショットでは緑系の主要色、淡色の補助色、危険操作色を確認した。色の数値・フォント・ウェイトはFigma変数またはスタイルから再取得して確定する。
+
+## 確定済みの取り込み方針
+
+1. 共通UI・デザイン基盤を整えてから、画面を基準に機能単位で実装する。
+2. デザインの基準はFigma。色・文字・アイコン・余白・構成を合わせ、ローディング・エラー・空状態も実装する。大きなデザイン・仕様変更は事前に確認する。
+3. React Native / ExpoでWeb・iOS・Androidのコードを共通化する。PCでも原則同じレイアウトとし、チャット等だけ必要に応じてPC向けに調整する。
+4. 既存部品を再利用し、複数画面で使う要素を共通化する。過剰な抽象化は避ける。
+5. 機能ごとにUI・既存API接続・テストを完了する。認証、セッション、APIクライアント、バックエンドを再利用し、開発DBと本番DBを分離する。本番DBを開発テストに使わない。
+6. `main` から `feat/figma-integration` を作り、機能ブランチは統合ブランチを基点にする。各機能PR・レビュー・CI後に統合し、全機能と統合テスト完了後にmainへの最終PRを作る。開発途中のUIを本番へ出さない。
+7. Figmaファイル/ページ/Node ID、画面・部品と実装ファイル、確認日・取得可能なバージョン、取り込み状況、コミット/PRをこのMarkdownで管理する。自動同期ツールは作らず、変更されたNodeだけを確認して対応する行を更新する。
+
+### Issue #72との接続ルール
+
+- グループ表示数はAPIの `member_count` / `free_count` を使う。自由状態の期限なし・期限切れはバックエンド仕様に従う。
+- グループ名作成は1〜30 Unicode code points。Figmaの「1〜30文字」はこの単位で数える。
+- 名前変更は作成者かつ現メンバーだけに許可する。招待画面は現メンバーが既存コードを確認する。再発行・期限機能を追加しない。
+- プロフィール名は1〜30 Unicode code pointsに統一する。Figmaの20文字表記は実装時に修正する。
+- 通知設定は `member_free`, `chat_message`, `free_end` に対応し、未設定時のAPI既定値はON。ユーザー設定スイッチを本番ワーカーの起動設定と混同しない。
+- 認証中のチャットAPI・表示名更新・ログアウトは既存のセッション保護と本人認可を再利用する。通知からの直接チャット遷移は追加しない。
+
+## 今後の差分取り込み
+
+1. Figmaで対象ページのバージョンと変更された画面/コンポーネントNode IDを確認する。
+2. 上の対応表でNode IDに対応する画面・部品だけを既存実装と比較する。プロトタイプ接続やデータ意味が変わる場合はIssue #72等の仕様を先に確認する。
+3. 変更したUI、必要なAPI接続、状態表示、回帰テストを機能ブランチで更新する。
+4. 対応表の実装状況・確認日・Figmaバージョン・PR/コミットを更新し、PRとCIのレビュー記録を残す。
+
+独自の自動同期や差分管理システムは作らない。
