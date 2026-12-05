@@ -11,9 +11,12 @@ const hex = /^[a-f0-9]{64}$/;
 export function checkedMigrationBody(sql) {
   const body = transactionBody(sql);
   for (const part of statements(body)) {
+    // The shared lexer masks quoted names (including U& identifiers) as LITERAL.
+    // Reject opaque SET/RESET targets; ordinary unquoted settings stay supported.
     require(!/^(ABORT|DISCARD)\b/.test(part.tokens) &&
-      !/^SET\s+(?:(?:LOCAL|SESSION)\s+)?(?:ROLE|SESSION AUTHORIZATION)\b/.test(part.tokens) &&
-      !/^RESET\s+(?:ROLE|SESSION AUTHORIZATION|ALL)\b/.test(part.tokens), 'UNSAFE_MIGRATION_SESSION_CONTROL');
+      !/^(?:SET(?:\s+(?:LOCAL|SESSION))?|RESET)\s+(?:U&\s*)?LITERAL\b/.test(part.tokens) &&
+      !/^SET\s+(?:(?:LOCAL|SESSION)\s+)?(?:ROLE|SESSION(?:\s+|_)AUTHORIZATION)\b/.test(part.tokens) &&
+      !/^RESET\s+(?:ROLE|SESSION(?:\s+|_)AUTHORIZATION|ALL)\b/.test(part.tokens), 'UNSAFE_MIGRATION_SESSION_CONTROL');
   }
   return body;
 }
@@ -146,6 +149,7 @@ async function transaction(client, readOnly, action) {
 export async function runIncremental(client, {mode, target, loaded}) {
   require(['preflight','apply','audit'].includes(mode), 'INVALID_MODE');
   let locked = false;
+  let primaryError;
   try {
     const before = await transaction(client, true, async () => {
       await identity(client, target);
@@ -182,12 +186,19 @@ export async function runIncremental(client, {mode, target, loaded}) {
       count++;
     }
     return {status: before === count ? 'already_applied' : 'applied', ...summary(count)};
+  } catch (error) {
+    primaryError = error;
+    throw error;
   } finally {
     if (locked) {
       try {
         const {rows: [r]} = await client.query('SELECT pg_advisory_unlock($1,$2) AS unlocked', lockKey);
         require(r.unlocked, 'MIGRATION_LOCK_RELEASE_FAILED');
-      } catch (error) { await client.end().catch(() => {}); throw error; }
+      } catch (error) {
+        await client.end().catch(() => {});
+        if (primaryError) primaryError.cleanupErrors = [...(primaryError.cleanupErrors ?? []), error];
+        else throw error;
+      }
     }
   }
 }

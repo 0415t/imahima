@@ -9,7 +9,7 @@ import {tmpdir} from 'node:os';
 import pg from 'pg';
 import {createStack} from './helpers/issue36-stack.mjs';
 import {loadIncrementalPlan,runIncremental} from '../scripts/db/incremental-core.mjs';
-import {lockKey} from '../scripts/db/provision-core.mjs';
+import {lockKey,safeFailure} from '../scripts/db/provision-core.mjs';
 import {explainLegacyHistory} from '../scripts/db/history-format.mjs';
 
 test('isolated PostgreSQL 17: incremental apply, failures, reconnect, locking and audit',{timeout:600000},async t=>{
@@ -100,6 +100,44 @@ test('isolated PostgreSQL 17: incremental apply, failures, reconnect, locking an
       const failing=proxy(c,async(sql,args,next)=>sql==='COMMIT'?c.query('SELECT 1/0'):next());
       await assert.rejects(run('apply',failing),e=>e.code==='22012');
       assert.equal(await count(),41);assert.equal((await run('preflight')).pending,3);
+    });
+    await t.test('migration error remains primary when advisory unlock also fails',async()=>{
+      const broken=await connect();
+      const unlockError=Object.assign(new Error('synthetic unlock transport failure'),{code:'08006'});
+      let migrationError;
+      const failing=proxy(broken,async(sql,args,next)=>{
+        if(sql.startsWith('INSERT INTO supabase_migrations')){
+          try { await broken.query('SELECT 1/0'); } catch(error) { migrationError=error;throw error; }
+        }
+        if(sql.startsWith('SELECT pg_advisory_unlock'))throw unlockError;
+        return next();
+      });
+      try {
+        await assert.rejects(run('apply',failing),error=>{
+          assert.equal(error,migrationError);
+          assert.equal(error.code,'22012');
+          assert.deepEqual(error.cleanupErrors,[unlockError]);
+          assert.deepEqual(safeFailure(error),{status:'failed',code:'DATABASE_OR_EXECUTION_FAILURE',sqlstate:'22012'});
+          return true;
+        });
+        await assert.rejects(broken.query('SELECT 1'));
+        assert.equal(await count(),41);
+        assert.equal((await run('preflight')).pending,3);
+      } finally { await broken.end(); }
+    });
+    await t.test('unlock failure after a successful preflight is still propagated and closes the session',async()=>{
+      const broken=await connect();
+      const unlockError=Object.assign(new Error('synthetic unlock transport failure'),{code:'08006'});
+      const failing=proxy(broken,async(sql,args,next)=>{
+        if(sql.startsWith('SELECT pg_advisory_unlock'))throw unlockError;
+        return next();
+      });
+      try {
+        await assert.rejects(run('preflight',failing),error=>error===unlockError);
+        await assert.rejects(broken.query('SELECT 1'));
+        assert.equal((await run('preflight')).pending,3);
+      }
+      finally { await broken.end(); }
     });
     await t.test('real backend termination before record rolls back; a new session resumes',{timeout:20000},async()=>{
       const victim=await connect({query_timeout:3000});

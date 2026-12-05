@@ -16,6 +16,26 @@ test('migration transaction owner cannot be escaped by ABORT, role changes or ne
   }
   assert.ok(checkedMigrationBody("BEGIN; DO $$ BEGIN PERFORM 'ABORT;'; END $$; COMMIT;").includes("'ABORT;'"));
 });
+test('quoted SET and RESET targets cannot bypass the session identity guard',()=>{
+  for(const body of [
+    'SET LOCAL "role" TO service_role;', 'SET SESSION "role" = service_role;',
+    'SET "session_authorization" TO postgres;', 'SET LOCAL session_authorization TO postgres;',
+    'RESET "role";', 'RESET "session_authorization";', 'RESET session_authorization;',
+    'SET /* outer /* nested */ comment */ LOCAL "role" TO service_role;',
+    String.raw`SET LOCAL U&"r\006fle" TO service_role;`,
+    String.raw`RESET U&"r\006fle";`,
+  ]){
+    assert.throws(()=>checkedMigrationBody('BEGIN;\n'+body+'\nCOMMIT;'),
+      e=>e.code==='UNSAFE_MIGRATION_SESSION_CONTROL',body);
+  }
+});
+test('ordinary settings and opaque function/string bodies remain accepted',()=>{
+  for(const body of [
+    "SET LOCAL statement_timeout TO '5s';", "SET LOCAL lock_timeout='3s';", 'RESET statement_timeout;',
+    `SELECT 'SET LOCAL "role" TO service_role;';`,
+    `DO $$ BEGIN PERFORM 'RESET "session_authorization";'; END $$;`,
+  ])assert.doesNotThrow(()=>checkedMigrationBody('BEGIN;\n'+body+'\nCOMMIT;'));
+});
 test('all 18 legacy differences have an exact reproducible serialization cause',()=>{
   const baseline=loadMigrationLedger().slice(0,23);
   const reasons=baseline.map(e=>{
