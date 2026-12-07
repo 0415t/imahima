@@ -5,6 +5,7 @@ import { dirname } from 'node:path';
 const files = [
   'tests/test-auth-classification.ts',
   'tests/test-auth-form-validation.ts',
+  'tests/test-account-api.ts',
   'tests/test-home-state.ts',
   'tests/test-group-form-validation.ts',
   'tests/test-signup-display-name.ts',

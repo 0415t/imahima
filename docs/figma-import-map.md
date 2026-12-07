@@ -39,26 +39,26 @@
 | 14 グループチャット・Web | `95:305` | `app/(tabs)/groups/[id]/chat.tsx` | `feat/figma-chat` 実装。同一画面でPC幅のレイアウトに調整 |
 | 14 メッセージ削除確認 | `95:349` | `app/(tabs)/groups/[id]/chat.tsx` | `feat/figma-chat` 実装。本人のメッセージを確認後に削除 |
 | 14 メッセージ削除確認・Web | `95:361` | `app/(tabs)/groups/[id]/chat.tsx` | `feat/figma-chat` 実装。同じ削除確認モーダルをWebで表示 |
-| 15 マイページ | `94:494` | 予定: `app/(tabs)/account.tsx` | 未実装 |
-| 16 プロフィール編集 | `94:524` | 予定: `app/(tabs)/account/profile.tsx`, `lib/display-name.ts` | 未実装。表示名は1〜30 Unicode code points |
-| 17 設定 | `94:547` | 予定: `app/(tabs)/account/settings.tsx` | 未実装 |
-| 18 ログアウト確認 | `94:586` | 予定: `components/ui/confirm-dialog.tsx`, `lib/logout.ts` | 未実装。既存ログアウト処理を再利用 |
+| 15 マイページ | `94:494` | `app/(tabs)/account.tsx` | `feat/figma-account` 実装。プロフィール、参加グループ数、暇状態、設定導線 |
+| 16 プロフィール編集 | `94:524` | `app/(tabs)/account/profile.tsx`, `lib/display-name.ts` | `feat/figma-account` 実装。既存の1〜30 Unicode code points検証を再利用 |
+| 17 設定 | `94:547` | `app/(tabs)/account/settings.tsx` | `feat/figma-account` 実装。既存API経由で3種類の通知設定を更新 |
+| 18 ログアウト確認 | `94:586` | `app/(tabs)/account/settings.tsx`, `lib/logout.ts` | `feat/figma-account` 実装。確認後に既存logoutFlowを呼び出す |
 
-画面パスは現時点の候補。実装時にExpo Routerの画面遷移と既存認証ガードに合わせて確定する。
+画面パスはExpo Routerの実装に合わせて確定済み。機能ブランチ上の変更は各PRの順序で取り込む。
 
 ## 共通コンポーネント対応
 
 | Figma要素 | 対応先 | 状況 |
 |---|---|---|
-| 色・文字・余白・角丸 | `constants/design-tokens.ts`, `constants/theme.ts`, `components/themed-text.tsx` | 実装中。UI kitで確認できた色・サイズを定義。日本語フォントはOS標準フォールバック |
-| アイコン | `assets/figma/ui-kit/nav-*.svg` と既存 `components/ui/icon-symbol*.tsx` | UI kitのナビアイコンSVGを取得し、共通ナビから使用 |
-| Primary / Secondary / Outline / Dangerボタン | `components/ui/button.tsx` | 実装中 |
+| 色・文字・余白・角丸 | `constants/design-tokens.ts`, `constants/theme.ts`, `components/themed-text.tsx` | PR #75で実装済み。日本語フォントはOS標準フォールバック |
+| アイコン | `assets/figma/ui-kit/nav-*.svg` と既存 `components/ui/icon-symbol*.tsx` | PR #75でUI kitのナビSVGを取得し、共通ナビから使用 |
+| Primary / Secondary / Outline / Dangerボタン | `components/ui/button.tsx` | PR #75で実装済み |
 | 入力欄 | `components/ui/text-field.tsx` | 共通UI実装済み。認証画面へ接続済み |
-| On/Offスイッチ | `components/ui/switch.tsx`, `assets/figma/ui-kit/switch-*.svg` | 実装中。FigmaのON/OFF SVGを使用 |
-| グループカード | `components/groups/group-card.tsx` | 実装中。データ接続は次工程 |
-| ヘッダー・画面枠・タブナビゲーション | `components/screen-layout.tsx`, `components/navigation/bottom-navigation.tsx`, `app/(tabs)/_layout.tsx` | 実装中。既存の認証ガードを維持 |
+| On/Offスイッチ | `components/ui/switch.tsx`, `assets/figma/ui-kit/switch-*.svg` | PR #75で実装済み。FigmaのON/OFF SVGを使用 |
+| グループカード | `components/groups/group-card.tsx` | PR #75で共通部品を実装。PR #78の一覧・ホームで既存APIデータに接続 |
+| ヘッダー・画面枠・タブナビゲーション | `components/screen-layout.tsx`, `components/navigation/bottom-navigation.tsx`, `app/(tabs)/_layout.tsx` | PR #75で実装済み。既存の認証ガードを維持 |
 | ローディング・エラー・空データ | 画面ごとの既存状態を活用し、必要な共通表示を `components/ui/*` に追加 | 画面単位の基礎あり。共通部品は未実装 |
-| 確認ダイアログ | 予定: `components/ui/confirm-dialog.tsx` | 未実装 |
+| 確認ダイアログ | `app/(tabs)/groups/[id]/leave.tsx`, `app/(tabs)/groups/[id]/chat.tsx`, `app/(tabs)/account/settings.tsx` | 機能画面内の共通トークンとボタンで実装。汎用ダイアログ部品は未作成 |
 | チャットレイアウト・メッセージ・入力欄 | `app/(tabs)/groups/[id]/chat.tsx`, `lib/chat-api.ts`, `lib/chat-state.ts` | `feat/figma-chat` 実装。PC用レイアウトも同じ画面内で対応 |
 
 UI kitの注記は8px間隔、16px角丸、390×844を基準とする。UI kit node `94:205` の再確認で、主色 `#16775a`、補助色 `#e3f5e9`、文字色 `#203d36`、補助文字色 `#6b7c76`、枠線 `#dfe7df`、危険色 `#b84949` / `#fff0ee`、ボタン高さ52px、入力欄高さ54px、グループカード高さ94px、スイッチ48×28pxを確認した。FigmaのフォントはNoto Sans JP表記だが、アプリにはフォント資産がないためOS標準フォントを使う。
