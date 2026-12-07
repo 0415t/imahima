@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/ui/button';
@@ -40,6 +40,7 @@ export default function GroupDetailScreen() {
         {!loading && !error && members.length === 0 ? <Text style={styles.empty}>メンバーはいません。</Text> : null}
         {members.map(member => <View key={member.id} style={styles.member}><View style={styles.avatar}><Text style={styles.avatarText}>{member.username.slice(0, 1)}</Text></View><View style={styles.memberBody}><Text style={styles.name}>{member.username}</Text><Text style={styles.status}>{member.is_free ? 'いま暇' : 'いまは暇じゃない'}</Text></View><View style={[styles.dot, member.is_free ? styles.dotOn : undefined]} /></View>)}
         <View style={styles.actions}>
+          <Button title="グループチャット" onPress={() => router.push({ pathname: '/groups/[id]/chat', params: { id } } as unknown as Href)} />
           <Button title="招待コードを見る" variant="outline" onPress={() => router.push({ pathname: '/groups/[id]/invite', params: { id } })} />
           {group?.is_creator ? <Button title="グループ設定" variant="outline" onPress={() => router.push({ pathname: '/groups/[id]/settings', params: { id } })} /> : null}
           <Button title="グループから退出" variant="danger" onPress={() => router.push({ pathname: '/groups/[id]/leave', params: { id } })} />

@@ -35,10 +35,10 @@
 | 13 グループ設定（作成者） | `94:437` | `app/(tabs)/groups/[id]/settings.tsx` | `feat/figma-groups` 実装。作成者のみ名称変更。権限はサーバーで再検証 |
 | 13 グループ設定（メンバー） | `95:378` | `app/(tabs)/groups/[id]/settings.tsx` | `feat/figma-groups` 実装。一般メンバーは退出操作のみ |
 | 13 グループ退出確認 | `95:399` | `app/(tabs)/groups/[id]/leave.tsx` | `feat/figma-groups` 実装。確認後に既存退出APIを呼び出す |
-| 14 グループチャット | `94:457` | 予定: `app/(tabs)/groups/[id]/chat.tsx` | 未実装 |
-| 14 グループチャット・Web | `95:305` | 予定: `app/(tabs)/groups/[id]/chat.tsx` | 未実装。同一画面のPC向けレイアウト |
-| 14 メッセージ削除確認 | `95:349` | 予定: `components/ui/confirm-dialog.tsx` | 未実装 |
-| 14 メッセージ削除確認・Web | `95:361` | 予定: `components/ui/confirm-dialog.tsx` | 未実装 |
+| 14 グループチャット | `94:457` | `app/(tabs)/groups/[id]/chat.tsx` | `feat/figma-chat` 実装。既存履歴・イベント・送信・削除APIを利用 |
+| 14 グループチャット・Web | `95:305` | `app/(tabs)/groups/[id]/chat.tsx` | `feat/figma-chat` 実装。同一画面でPC幅のレイアウトに調整 |
+| 14 メッセージ削除確認 | `95:349` | `app/(tabs)/groups/[id]/chat.tsx` | `feat/figma-chat` 実装。本人のメッセージを確認後に削除 |
+| 14 メッセージ削除確認・Web | `95:361` | `app/(tabs)/groups/[id]/chat.tsx` | `feat/figma-chat` 実装。同じ削除確認モーダルをWebで表示 |
 | 15 マイページ | `94:494` | 予定: `app/(tabs)/account.tsx` | 未実装 |
 | 16 プロフィール編集 | `94:524` | 予定: `app/(tabs)/account/profile.tsx`, `lib/display-name.ts` | 未実装。表示名は1〜30 Unicode code points |
 | 17 設定 | `94:547` | 予定: `app/(tabs)/account/settings.tsx` | 未実装 |
@@ -59,7 +59,7 @@
 | ヘッダー・画面枠・タブナビゲーション | `components/screen-layout.tsx`, `components/navigation/bottom-navigation.tsx`, `app/(tabs)/_layout.tsx` | 実装中。既存の認証ガードを維持 |
 | ローディング・エラー・空データ | 画面ごとの既存状態を活用し、必要な共通表示を `components/ui/*` に追加 | 画面単位の基礎あり。共通部品は未実装 |
 | 確認ダイアログ | 予定: `components/ui/confirm-dialog.tsx` | 未実装 |
-| チャットレイアウト・メッセージ・入力欄 | 予定: `components/chat/*` | 未実装。PC用レイアウトも同じ機能画面内で対応 |
+| チャットレイアウト・メッセージ・入力欄 | `app/(tabs)/groups/[id]/chat.tsx`, `lib/chat-api.ts`, `lib/chat-state.ts` | `feat/figma-chat` 実装。PC用レイアウトも同じ画面内で対応 |
 
 UI kitの注記は8px間隔、16px角丸、390×844を基準とする。UI kit node `94:205` の再確認で、主色 `#16775a`、補助色 `#e3f5e9`、文字色 `#203d36`、補助文字色 `#6b7c76`、枠線 `#dfe7df`、危険色 `#b84949` / `#fff0ee`、ボタン高さ52px、入力欄高さ54px、グループカード高さ94px、スイッチ48×28pxを確認した。FigmaのフォントはNoto Sans JP表記だが、アプリにはフォント資産がないためOS標準フォントを使う。
 
