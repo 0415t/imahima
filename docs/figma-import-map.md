@@ -21,9 +21,9 @@
 | Figma画面 | Node ID | 実装ファイル | 状況 |
 |---|---:|---|---|
 | UI kit | `94:205` | `constants/design-tokens.ts`, `constants/theme.ts`, `components/ui/button.tsx`, `components/ui/text-field.tsx`, `components/ui/switch.tsx`, `components/groups/group-card.tsx`, `components/screen-layout.tsx`, `components/navigation/bottom-navigation.tsx`, `app/(tabs)/_layout.tsx` | 共通UI実装中。各画面への適用は次工程 |
-| 01 ログイン | `94:219` | `app/sign-in.tsx`, `lib/auth.ts`, `lib/auth-form-validation.ts` | `feat/figma-auth` 実装済み。既存セッション管理を再利用 |
-| 02 新規登録 | `94:240` | `app/sign-in.tsx`, `lib/auth.ts`, `lib/display-name.ts`, `lib/auth-form-validation.ts` | `feat/figma-auth` 実装済み。同画面内モード、1〜30 Unicode code points |
-| 03 メール認証待ち | `95:258` | `app/email-confirmation.tsx` | `feat/figma-auth` 実装済み。確認待ち画面 |
+| 01 ログイン | `94:219` | `app/sign-in.tsx`, `lib/auth.ts`, `lib/auth-form-validation.ts` | PR [#76](https://github.com/0415t/imahima/pull/76) (`a59fd13640ef35ce8c83cfbad7c0ef87d8dc4e1b`) 実装済み。既存セッション管理を再利用 |
+| 02 新規登録 | `94:240` | `app/sign-in.tsx`, `lib/auth.ts`, `lib/display-name.ts`, `lib/auth-form-validation.ts` | PR [#76](https://github.com/0415t/imahima/pull/76) 実装済み。同画面内モード、1〜30 Unicode code points |
+| 03 メール認証待ち | `95:258` | `app/email-confirmation.tsx` | PR [#76](https://github.com/0415t/imahima/pull/76) 実装済み。確認待ち画面 |
 | 04 ホーム・暇OFF | `94:265` | `app/(tabs)/home.tsx` | 既存基礎あり。Figma取り込み未着手 |
 | 05 ホーム・暇ON | `94:284` | `app/(tabs)/home.tsx` | 既存基礎あり。状態差分として実装予定 |
 | 06 暇タイマー設定 | `94:303` | 予定: `app/timer-settings.tsx` | 未実装 |
