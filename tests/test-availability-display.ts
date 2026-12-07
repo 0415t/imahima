@@ -559,15 +559,39 @@ for (const state of [
 ]) {
   it(`web nested routes remain gated with ${state.expected}`, () => {
     const react = { createElement: (type: unknown, props: unknown, ...children: unknown[]) => ({ type, props, children }) };
-    const tabs = loadSource<{ default(): { props: { screenLayout: (args: { children: string }) => unknown } } }>(
+    const tabsComponent = Object.assign(() => null, { Screen: 'tab-screen' });
+    const tabs = loadSource<{ default(): { props: { screenLayout: (args: { children: string; route: { name: string } }) => unknown } } }>(
       'app/(tabs)/_layout.tsx', {
-        'expo-router': { Stack: 'stack', Redirect: 'redirect' },
+        'expo-router': { Stack: 'stack', Tabs: tabsComponent, Redirect: 'redirect' },
         'react-native': { Platform: { OS: 'web' } },
         '@/lib/entry-auth': { useEntryAuth: () => state },
-      }, { React: react });
-    const content = JSON.stringify(tabs.default().props.screenLayout({ children: 'protected-content' }));
+        '@/components/navigation/bottom-navigation': { BottomNavigation: 'bottom-navigation' },
+      }, { React: react, __DEV__: false });
+    const content = JSON.stringify(tabs.default().props.screenLayout({ children: 'protected-content', route: { name: 'home' } }));
     assert.match(content, state.expected);
     if (!state.signedIn) assert.doesNotMatch(content, /protected-content/);
+  });
+}
+
+for (const isDevelopment of [true, false]) {
+  it(`preview content ${isDevelopment ? 'renders in' : 'is blocked outside'} development`, () => {
+    const react = { createElement: (type: unknown, props: unknown, ...children: unknown[]) => ({ type, props, children }) };
+    const preview = loadSource<{ default(): { type: string; props?: { href?: string } } }>(
+      'app/(tabs)/preview.tsx', {
+        react: { useState: () => [false, () => {}] },
+        'expo-router': { Redirect: 'redirect' },
+        '@/components/groups/group-card': { GroupCard: 'group-card' },
+        '@/components/screen-layout': { ScreenLayout: 'screen-layout' },
+        '@/components/ui/button': { Button: 'button' },
+        '@/components/ui/switch': { Switch: 'switch' },
+        '@/components/ui/text-field': { TextField: 'text-field' },
+      }, { React: react, __DEV__: isDevelopment });
+    const result = preview.default();
+    if (isDevelopment) assert.equal(result.type, 'screen-layout');
+    else {
+      assert.equal(result.type, 'redirect');
+      assert.equal(result.props?.href, '/(tabs)/home');
+    }
   });
 }
 
