@@ -12,7 +12,7 @@ function requireSupabase() {
     return supabase;
 }
 
-export type SignUpResult = { user: User | null; error: AuthError | Error | null };
+export type SignUpResult = { user: User | null; session: Session | null; error: AuthError | Error | null };
 export type SignInResult = { session: Session | null; error: AuthError | Error | null };
 export type SignOutResult = { error: AuthError | Error | null };
 export type GetSessionResult = { session: Session | null; error: AuthError | Error | null };
@@ -34,12 +34,12 @@ export async function signUpUser(email: string, password: string, displayName?: 
         }));
 
         if (error) {
-            return { user: null, error };
+            return { user: null, session: null, error };
         }
 
-        return { user: data.user, error: null };
+        return { user: data.user, session: data.session, error: null };
     } catch (error) {
-        return { user: null, error: error instanceof Error ? error : new Error(String(error)) };
+        return { user: null, session: null, error: error instanceof Error ? error : new Error(String(error)) };
     }
 }
 

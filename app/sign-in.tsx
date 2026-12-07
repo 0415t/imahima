@@ -1,187 +1,146 @@
 import { useState } from 'react';
-import {
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  StyleSheet,
-  TextInput,
-  View,
-} from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
 
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
+import { Button } from '@/components/ui/button';
+import { TextField } from '@/components/ui/text-field';
+import { DesignTokens } from '@/constants/design-tokens';
 import { signInUser, signUpUser } from '@/lib/auth';
+import { validateAuthForm } from '@/lib/auth-form-validation';
 
 export default function SignInScreen() {
+  const router = useRouter();
   const [isSignUp, setIsSignUp] = useState(false);
+  const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [passwordConfirmation, setPasswordConfirmation] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
 
   async function handleSubmit() {
+    const validationError = validateAuthForm(isSignUp ? 'sign-up' : 'sign-in', {
+      displayName, email, password, passwordConfirmation,
+    });
+    if (validationError) {
+      setErrorMessage(validationError);
+      return;
+    }
+
     setIsSubmitting(true);
     setErrorMessage(null);
-    setNotice(null);
-
     try {
       if (isSignUp) {
-        const { user, error } = await signUpUser(email.trim(), password);
-        if (error) {
-          setErrorMessage(error.message);
-        } else if (!user) {
-          setErrorMessage('アカウントを作成できませんでした。入力内容を確認してください。');
-        } else {
-          setNotice('登録しました。確認メールが届いた場合は、メール内のリンクから登録を完了してください。');
-        }
+        const { user, session, error } = await signUpUser(email.trim(), password, displayName);
+        if (error) setErrorMessage(error.message);
+        else if (!user) setErrorMessage('アカウントを作成できませんでした。入力内容を確認してください。');
+        else if (session) router.replace('/(tabs)/home');
+        else router.replace('/email-confirmation');
       } else {
         const { session, error } = await signInUser(email.trim(), password);
-        if (error) {
-          setErrorMessage(error.message);
-        } else if (!session) {
-          setErrorMessage('ログインセッションを取得できませんでした。もう一度お試しください。');
-        }
+        if (error) setErrorMessage(error.message);
+        else if (!session) setErrorMessage('ログインセッションを取得できませんでした。もう一度お試しください。');
       }
-    } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : String(error));
+    } catch {
+      setErrorMessage('通信に失敗しました。時間をおいてもう一度お試しください。');
     } finally {
       setIsSubmitting(false);
     }
   }
 
-  function changeMode() {
-    setIsSignUp((current) => !current);
+  function changeMode(next: boolean) {
+    setIsSignUp(next);
     setErrorMessage(null);
-    setNotice(null);
   }
 
   return (
-    <ThemedView lightColor="#ffffff" darkColor="#ffffff" style={styles.container}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={styles.keyboardView}>
-        <View style={styles.form}>
-          <ThemedText lightColor="#11181C" darkColor="#11181C" type="title">
-            いまひま？
-          </ThemedText>
-          <ThemedText lightColor="#52616B" darkColor="#52616B" style={styles.subtitle}>
-            {isSignUp ? 'アカウントを作成して始めましょう' : 'ログインして続けましょう'}
-          </ThemedText>
-
-          <TextInput
-            accessibilityLabel="メールアドレス"
-            autoCapitalize="none"
-            autoComplete="email"
-            keyboardType="email-address"
-            onChangeText={setEmail}
-            placeholder="メールアドレス"
-            placeholderTextColor="#74818A"
-            style={styles.input}
-            textContentType="emailAddress"
-            value={email}
-          />
-          <TextInput
-            accessibilityLabel="パスワード"
-            autoCapitalize="none"
-            autoComplete={isSignUp ? 'new-password' : 'current-password'}
-            onChangeText={setPassword}
-            placeholder="パスワード"
-            placeholderTextColor="#74818A"
-            secureTextEntry
-            style={styles.input}
-            textContentType={isSignUp ? 'newPassword' : 'password'}
-            value={password}
-          />
-
-          {errorMessage ? (
-            <ThemedText accessibilityRole="alert" lightColor="#B42318" darkColor="#B42318">
-              {errorMessage}
-            </ThemedText>
-          ) : null}
-          {notice ? (
-            <ThemedText accessibilityRole="alert" lightColor="#176B45" darkColor="#176B45">
-              {notice}
-            </ThemedText>
-          ) : null}
-
-          <Pressable
-            accessibilityRole="button"
-            disabled={isSubmitting || !email.trim() || !password}
-            onPress={() => void handleSubmit()}
-            style={({ pressed }) => [
-              styles.submitButton,
-              pressed && styles.pressed,
-              (isSubmitting || !email.trim() || !password) && styles.disabled,
-            ]}>
-            {isSubmitting ? (
-              <ActivityIndicator color="#ffffff" />
+    <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.keyboard}>
+        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+          <View style={styles.content}>
+            {isSignUp ? (
+              <View style={styles.header}>
+                <Pressable accessibilityRole="button" accessibilityLabel="ログインに戻る" onPress={() => changeMode(false)} style={styles.back}>
+                  <Text style={styles.backText}>‹</Text>
+                </Pressable>
+                <Text style={styles.headerTitle}>新規登録</Text>
+              </View>
             ) : (
-              <ThemedText lightColor="#ffffff" darkColor="#ffffff" type="defaultSemiBold">
-                {isSignUp ? '新規登録' : 'ログイン'}
-              </ThemedText>
+              <View style={styles.brand}>
+                <Text style={styles.brandName}>imahima</Text>
+                <Text style={styles.tagline}>いま、ひま？{'\n'}からはじまる{'\n'}これ、から。</Text>
+                <Text style={styles.brandCaption}>友達の「ひま」と、あなたの「ひま」をつなごう。</Text>
+              </View>
             )}
-          </Pressable>
 
-          <Pressable
-            accessibilityRole="button"
-            disabled={isSubmitting}
-            onPress={changeMode}
-            style={styles.modeButton}>
-            <ThemedText lightColor="#176B82" darkColor="#176B82">
-              {isSignUp ? 'すでにアカウントをお持ちの方はログイン' : 'アカウントをお持ちでない方は新規登録'}
-            </ThemedText>
-          </Pressable>
-        </View>
+            {isSignUp ? <Text style={styles.signupHeading}>あなたの「ひま」を{'\n'}友達に届けよう。</Text> : null}
+
+            <View style={styles.form}>
+              {isSignUp ? (
+                <Field label="表示名（必須・1〜30文字）" value={displayName} onChangeText={setDisplayName}
+                  placeholder="表示名を入力" autoCapitalize="words" returnKeyType="next" />
+              ) : null}
+              <Field label="メールアドレス" value={email} onChangeText={setEmail}
+                placeholder="メールアドレスを入力(例:imahima@login.com)" keyboardType="email-address"
+                autoCapitalize="none" autoComplete="email" textContentType="emailAddress" returnKeyType="next" />
+              <Field label="パスワード" value={password} onChangeText={setPassword}
+                placeholder={isSignUp ? 'パスワードを入力(8文字以上)' : 'パスワードを入力'} secureTextEntry
+                autoCapitalize="none" autoComplete={isSignUp ? 'new-password' : 'current-password'}
+                textContentType={isSignUp ? 'newPassword' : 'password'} returnKeyType={isSignUp ? 'next' : 'go'}
+                onSubmitEditing={() => { if (!isSignUp) void handleSubmit(); }} />
+              {isSignUp ? <Field label="パスワード（確認）" value={passwordConfirmation} onChangeText={setPasswordConfirmation}
+                placeholder="同じものを入力" secureTextEntry autoCapitalize="none" autoComplete="new-password"
+                textContentType="newPassword" returnKeyType="go" onSubmitEditing={() => void handleSubmit()} /> : null}
+
+              {errorMessage ? <Text accessibilityRole="alert" style={styles.error}>{errorMessage}</Text> : null}
+              <Button title={isSignUp ? '登録する' : 'ログイン'} loading={isSubmitting} disabled={isSubmitting}
+                onPress={() => void handleSubmit()} />
+
+              {isSignUp ? (
+                <Button title="アカウントをお持ちの方" variant="outline" disabled={isSubmitting} onPress={() => changeMode(false)} />
+              ) : (
+                <View style={styles.loginFooter}>
+                  <Text style={styles.footerText}>はじめての方はこちら</Text>
+                  <Button title="新規登録" variant="outline" disabled={isSubmitting} onPress={() => changeMode(true)} />
+                </View>
+              )}
+            </View>
+          </View>
+        </ScrollView>
       </KeyboardAvoidingView>
-    </ThemedView>
+    </SafeAreaView>
+  );
+}
+
+type FieldProps = React.ComponentProps<typeof TextField> & { label: string };
+function Field({ label, style, ...props }: FieldProps) {
+  return (
+    <View style={styles.field}>
+      <Text style={styles.label}>{label}</Text>
+      <TextField style={style} {...props} />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
-  keyboardView: {
-    flex: 1,
-    justifyContent: 'center',
-    padding: 24,
-  },
-  form: {
-    gap: 16,
-    width: '100%',
-    maxWidth: 420,
-    alignSelf: 'center',
-  },
-  subtitle: {
-    marginBottom: 12,
-  },
-  input: {
-    minHeight: 52,
-    borderWidth: 1,
-    borderColor: '#C8D0D5',
-    borderRadius: 12,
-    color: '#11181C',
-    paddingHorizontal: 16,
-    fontSize: 16,
-  },
-  submitButton: {
-    minHeight: 52,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 12,
-    backgroundColor: '#11181C',
-    paddingHorizontal: 16,
-  },
-  modeButton: {
-    alignItems: 'center',
-    paddingVertical: 12,
-  },
-  pressed: {
-    opacity: 0.75,
-  },
-  disabled: {
-    opacity: 0.45,
-  },
+  safeArea: { flex: 1, backgroundColor: '#f7f9f6' },
+  keyboard: { flex: 1 },
+  scroll: { flexGrow: 1 },
+  content: { width: '100%', maxWidth: 430, alignSelf: 'center', paddingHorizontal: 24, paddingBottom: 28 },
+  brand: { paddingTop: 22, paddingBottom: 16, gap: 8 },
+  brandName: { color: DesignTokens.colors.primary, fontSize: 42, lineHeight: 54, fontWeight: '800', letterSpacing: -2 },
+  tagline: { color: DesignTokens.colors.text, fontSize: 32, lineHeight: 50, fontWeight: '800' },
+  brandCaption: { color: DesignTokens.colors.muted, fontSize: 13, lineHeight: 20, marginTop: 4 },
+  header: { height: 64, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  back: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  backText: { color: DesignTokens.colors.text, fontSize: 30, lineHeight: 38 },
+  headerTitle: { color: DesignTokens.colors.text, fontSize: 17, fontWeight: '700' },
+  signupHeading: { color: DesignTokens.colors.text, fontSize: 25, lineHeight: 39, fontWeight: '700', paddingTop: 12, paddingBottom: 2 },
+  form: { gap: 16 },
+  field: { gap: 7 },
+  label: { color: DesignTokens.colors.text, fontSize: 12, lineHeight: 19, fontWeight: '700' },
+  error: { color: DesignTokens.colors.danger, backgroundColor: DesignTokens.colors.dangerBackground, padding: 10, borderRadius: 12 },
+  loginFooter: { gap: 8, marginTop: 4 },
+  footerText: { color: DesignTokens.colors.muted, fontSize: 12, lineHeight: 18 },
 });

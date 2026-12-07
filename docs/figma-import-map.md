@@ -9,10 +9,10 @@
 | Figmaファイル | [imahima](https://www.figma.com/design/shP8d8Pp23r9VCu647zkLJ/imahima?node-id=94-204) |
 | File key | `shP8d8Pp23r9VCu647zkLJ` |
 | 対象ページ | 取り込み (`94:204`) |
-| 基準コミット | [`4ad19227bfd1b5467bc5370797bf01811da3dd02`](https://github.com/0415t/imahima/commit/4ad19227bfd1b5467bc5370797bf01811da3dd02) |
-| Figma確認日 | 2026-12-05（UI kit `94:205` をMCPで再確認。時刻の記録なし） |
+| 基準コミット | [`db3c78be0cb6e4e16b2b63d392d611abb84bd3ff`](https://github.com/0415t/imahima/commit/db3c78be0cb6e4e16b2b63d392d611abb84bd3ff) |
+| Figma確認日 | 2026-12-07（対象Auth Node IDをMCPで再確認。時刻の記録なし） |
 | Figmaバージョン | MCPメタデータから取得できず |
-| 取り込み状況 | 共通UIを `feat/design-foundation` で実装中。コミット・PRは未作成 |
+| 取り込み状況 | 共通UIはPR #75で統合ブランチにマージ済み。画面取り込みは機能別PRで進行中 |
 
 対象ページの直接の子はUI kit 1件と画面22件。画面番号07は存在しない。Figmaの変数定義・正確なフォント名・実際のPrototype接続は前回事前調査で取得できていない。画面名に付いた遷移ラベルだけを、確定済みの実遷移として扱わない。
 
@@ -21,9 +21,9 @@
 | Figma画面 | Node ID | 実装ファイル | 状況 |
 |---|---:|---|---|
 | UI kit | `94:205` | `constants/design-tokens.ts`, `constants/theme.ts`, `components/ui/button.tsx`, `components/ui/text-field.tsx`, `components/ui/switch.tsx`, `components/groups/group-card.tsx`, `components/screen-layout.tsx`, `components/navigation/bottom-navigation.tsx`, `app/(tabs)/_layout.tsx` | 共通UI実装中。各画面への適用は次工程 |
-| 01 ログイン | `94:219` | `app/sign-in.tsx`, `lib/auth.ts` | 既存基礎あり。Figma取り込み未着手 |
-| 02 新規登録 | `94:240` | `app/sign-in.tsx`, `lib/auth.ts`, `lib/display-name.ts` | 既存基礎あり。同じ画面内の登録モード。Figma取り込み未着手 |
-| 03 メール認証待ち | `95:258` | 予定: `app/email-confirmation.tsx` | 未実装 |
+| 01 ログイン | `94:219` | `app/sign-in.tsx`, `lib/auth.ts`, `lib/auth-form-validation.ts` | `feat/figma-auth` 実装済み。既存セッション管理を再利用 |
+| 02 新規登録 | `94:240` | `app/sign-in.tsx`, `lib/auth.ts`, `lib/display-name.ts`, `lib/auth-form-validation.ts` | `feat/figma-auth` 実装済み。同画面内モード、1〜30 Unicode code points |
+| 03 メール認証待ち | `95:258` | `app/email-confirmation.tsx` | `feat/figma-auth` 実装済み。確認待ち画面 |
 | 04 ホーム・暇OFF | `94:265` | `app/(tabs)/home.tsx` | 既存基礎あり。Figma取り込み未着手 |
 | 05 ホーム・暇ON | `94:284` | `app/(tabs)/home.tsx` | 既存基礎あり。状態差分として実装予定 |
 | 06 暇タイマー設定 | `94:303` | 予定: `app/timer-settings.tsx` | 未実装 |
@@ -53,7 +53,7 @@
 | 色・文字・余白・角丸 | `constants/design-tokens.ts`, `constants/theme.ts`, `components/themed-text.tsx` | 実装中。UI kitで確認できた色・サイズを定義。日本語フォントはOS標準フォールバック |
 | アイコン | `assets/figma/ui-kit/nav-*.svg` と既存 `components/ui/icon-symbol*.tsx` | UI kitのナビアイコンSVGを取得し、共通ナビから使用 |
 | Primary / Secondary / Outline / Dangerボタン | `components/ui/button.tsx` | 実装中 |
-| 入力欄 | `components/ui/text-field.tsx` | 実装中。画面接続は次工程 |
+| 入力欄 | `components/ui/text-field.tsx` | 共通UI実装済み。認証画面へ接続済み |
 | On/Offスイッチ | `components/ui/switch.tsx`, `assets/figma/ui-kit/switch-*.svg` | 実装中。FigmaのON/OFF SVGを使用 |
 | グループカード | `components/groups/group-card.tsx` | 実装中。データ接続は次工程 |
 | ヘッダー・画面枠・タブナビゲーション | `components/screen-layout.tsx`, `components/navigation/bottom-navigation.tsx`, `app/(tabs)/_layout.tsx` | 実装中。既存の認証ガードを維持 |
