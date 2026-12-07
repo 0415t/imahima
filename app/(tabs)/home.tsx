@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter, type Href } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -22,10 +22,12 @@ export default function HomeScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const requestGeneration = useRef(0);
 
   const refresh = useCallback(async (active: () => boolean) => {
+    const requestId = ++requestGeneration.current;
     const revision = logoutFlow.revision();
-    const isCurrent = () => active() && revision === logoutFlow.revision();
+    const isCurrent = () => active() && revision === logoutFlow.revision() && requestId === requestGeneration.current;
     try {
       if (!supabase) throw new Error('接続設定がありません。');
       const { data: auth, error: authError } = await supabase.auth.getSession();
@@ -47,7 +49,11 @@ export default function HomeScreen() {
         setNow(Date.now());
       }
     } catch {
-      if (isCurrent()) setError('ホーム情報を取得できませんでした。再読み込みしてください。');
+      if (isCurrent()) {
+        setProfile(null);
+        setGroups([]);
+        setError('ホーム情報を取得できませんでした。再読み込みしてください。');
+      }
     } finally {
       if (isCurrent()) setIsLoading(false);
     }
@@ -60,8 +66,9 @@ export default function HomeScreen() {
     setIsLoading(true);
     load();
     const appState = AppState.addEventListener('change', state => { if (state === 'active') load(); });
+    const unsubscribe = logoutFlow.subscribe(load);
     const timer = setInterval(() => { setNow(Date.now()); }, 30_000);
-    return () => { mounted = false; appState.remove(); clearInterval(timer); };
+    return () => { mounted = false; appState.remove(); unsubscribe(); clearInterval(timer); };
   }, [refresh]));
 
   async function updateAvailability(isFree: boolean, durationMinutes?: number | null) {

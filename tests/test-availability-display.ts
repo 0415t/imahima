@@ -11,13 +11,15 @@ function createScreen() {
   let writes = 0;
   let revision = 0;
   let refresh!: () => void;
-  let changed!: () => void;
   let requests = 0;
   let canUseSession = true;
+  let appStateListener: ((state: string) => void) | undefined;
+  let logoutListener: (() => void) | undefined;
   let cleanup: (() => void) | undefined;
   let focusedEffect: (() => () => void) | undefined;
-  let callback: (() => () => void) | undefined;
-  let callbackDeps: unknown[] | undefined;
+  let callbackCursor = 0;
+  const callbacks: { deps: unknown[]; value: () => () => void }[] = [];
+  const refs: { current: unknown }[] = [];
   const states: unknown[] = [];
   const user = { id: 'self', username: 'test', is_free: true, free_until: new Date(now + 60_000).toISOString() };
   type ProfileResult = { user: typeof user; error?: Error };
@@ -33,57 +35,63 @@ function createScreen() {
       }];
     },
     useCallback(next: () => () => void, deps: unknown[]) {
-      if (!callbackDeps || deps.some((value, index) => !Object.is(value, callbackDeps![index]))) {
-        callback = next;
-        callbackDeps = deps;
+      const index = callbackCursor++;
+      const previous = callbacks[index];
+      if (!previous || previous.deps.length !== deps.length || deps.some((value, key) => !Object.is(value, previous.deps[key]))) {
+        callbacks[index] = { deps, value: next };
       }
-      return callback;
+      return callbacks[index].value;
     },
     useSyncExternalStore(_subscribe: unknown, snapshot: () => unknown) { return snapshot(); },
+    useRef(initial: unknown) { const index = cursor++; return (refs[index] ??= { current: initial }); },
     createElement: (type: unknown, props: unknown, ...children: unknown[]) => ({ type, props, children }),
   };
   const screen = loadSource<{ default(): unknown }>('app/(tabs)/home.tsx', {
     react,
-    '@expo/vector-icons/MaterialIcons': {},
-    'expo-router': { useFocusEffect(effect: () => () => void) {
+    'expo-router': { useRouter: () => ({ push() {}, replace() {}, back() {} }), useFocusEffect(effect: () => () => void) {
       if (focusedEffect !== effect) { cleanup?.(); focusedEffect = effect; cleanup = effect(); }
     } },
-    'react-native': { AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) },
-      StyleSheet: { create: (styles: unknown) => styles }, View: 'view', Pressable: 'button' },
-    '@/components/themed-text': { ThemedText: 'text' },
-    '@/components/themed-view': { ThemedView: 'view' },
-    '@/lib/availability-events': { subscribeAvailabilityChanged: (callback: () => void) => { changed = callback; return () => {}; } },
-    '@/lib/logout': { logoutFlow: { subscribe() {}, revision: () => revision, canUseSession: async () => canUseSession } },
+    'react-native': { ActivityIndicator: 'spinner', AppState: { currentState: 'active', addEventListener: (_name: string, listener: (state: string) => void) => { appStateListener = listener; return { remove() {} }; } },
+      Pressable: 'button', ScrollView: 'scroll', StyleSheet: { create: (styles: unknown) => styles }, Text: 'text', View: 'view' },
+    'react-native-safe-area-context': { SafeAreaView: 'safe-area' },
+    '@/components/groups/group-card': { GroupCard: 'group-card' },
+    '@/components/ui/button': { Button: 'button' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', surface: '#fff', text: '#203d36', muted: '#6b7c76', border: '#dfe7df', secondary: '#e3f5e9', danger: '#b84949', dangerBackground: '#fff0ee' } } },
+    '@/lib/api-url': { apiBaseUrl: () => 'http://localhost:3000/api' },
+    '@/lib/home-state': {
+      isEffectivelyFree: (isFree: boolean | null, freeUntil: string | null, clock: number) => Boolean(isFree && (freeUntil === null || Date.parse(freeUntil) > clock)),
+      formatRemaining: (freeUntil: string | null, clock: number) => !freeUntil ? '設定なし' : Date.parse(freeUntil) <= clock ? '終了しました' : `${Math.ceil((Date.parse(freeUntil) - clock) / 60_000)}分`,
+    },
+    '@/lib/logout': { logoutFlow: { subscribe(listener: () => void) { logoutListener = listener; return () => { logoutListener = undefined; }; }, revision: () => revision, canUseSession: async () => canUseSession } },
     '@/lib/supabase': { hasSupabaseConfig: true, supabase: {
       auth: { async getSession() {
         requests += 1;
         if (fail) throw new Error('offline');
-        return { data: { session: { user: { id: 'self' } } } };
+        return { data: { session: { user: { id: 'self' }, access_token: 'test-token' } } };
       } },
       from: () => {
         const result = profileResult;
-        return { select: () => ({
-          limit: async () => { const row = await result; return { data: [row.user], error: row.error }; },
-          eq: () => ({ maybeSingle: async () => { const row = await result; return { data: row.user, error: row.error }; } }),
-        }) };
+        return { select: () => ({ eq: () => ({ maybeSingle: async () => { const row = await result; return { data: row.user, error: row.error }; } }) }) };
       },
     } },
   }, {
     React: react,
+    fetch: async () => ({ ok: true, status: 200, json: async () => ({ groups: [] }) }),
     Date: class extends Date { static now() { return now; } },
     setInterval(callback: () => void) { refresh = callback; return 1; }, clearInterval() {},
   });
-  const render = () => { cursor = 0; dirty = false; return JSON.stringify(screen.default()); };
+  const render = () => { cursor = 0; callbackCursor = 0; dirty = false; return JSON.stringify(screen.default()); };
   return {
     render,
-    refresh: () => refresh(),
-    changed: () => changed(),
+    refresh: () => appStateListener?.('active'),
+    tick: () => refresh(),
+    changed: () => appStateListener?.('active'),
     get requests() { return requests; },
     advance: (milliseconds: number) => { now += milliseconds; },
     failAuth: () => { fail = true; },
     unmount: () => { cleanup?.(); },
-    beginLogout: () => { canUseSession = false; revision++; },
-    finishAuthentication: () => { canUseSession = true; revision++; },
+    beginLogout: () => { canUseSession = false; revision++; logoutListener?.(); },
+    finishAuthentication: () => { canUseSession = true; revision++; logoutListener?.(); },
     get dirty() { return dirty; },
     get writes() { return writes; },
     deferProfiles() {
@@ -125,33 +133,35 @@ it('discards a profile response arriving after logout begins, even before unmoun
   screen.render();
   try {
     await setImmediate();
-    const writes = screen.writes;
     screen.beginLogout();
     pending.resolve({ username: 'old account' });
     await setImmediate();
-    assert.equal(screen.writes, writes);
+    const result = screen.render();
+    assert.doesNotMatch(result, /old account/);
+    assert.doesNotMatch(result, /いま暇をOFF/);
   } finally { screen.unmount(); }
 });
 
-it('clears cached profiles after repeated fetch failures with unchanged error state', async () => {
+it('clears cached profile data after refresh failures', async () => {
   const screen = createScreen();
   try {
     screen.render();
     await setImmediate();
-    assert.match(screen.render(), /暇状態: .*ON/);
+    assert.match(screen.render(), /いま暇をOFF/);
     screen.failAuth();
     screen.advance(30_000);
     screen.refresh();
     await setImmediate();
     screen.render(); // Error and loading values now match all subsequent failed fetches.
     screen.advance(30_001);
+    screen.tick();
     screen.refresh();
     assert.equal(screen.dirty, true, 'the clock must update before the pending fetch settles');
     await setImmediate();
     assert.equal(screen.dirty, true, 'a failed refresh must still schedule a render');
     const expired = screen.render();
-    assert.doesNotMatch(expired, /暇状態:|test|self/);
-    assert.match(expired, /暇状態の取得に失敗しました/);
+    assert.doesNotMatch(expired, /いま暇をOFF|\"greeting\":\"test\"/);
+    assert.match(expired, /ホーム情報を取得できませんでした/);
   } finally { screen.unmount(); }
 });
 
@@ -161,7 +171,7 @@ for (const outcome of ['success', 'failure'] as const) {
     try {
       screen.render();
       await setImmediate();
-      assert.match(screen.render(), /暇状態: .*ON/);
+      assert.match(screen.render(), /いま暇をOFF/);
       const pending = screen.deferProfiles();
       screen.advance(10_000);
       screen.refresh();
@@ -171,11 +181,11 @@ for (const outcome of ['success', 'failure'] as const) {
       await setImmediate();
       const completed = screen.render();
       if (outcome === 'failure') {
-        assert.doesNotMatch(completed, /暇状態:|test|self/);
-        assert.match(completed, /暇状態の取得に失敗しました/);
+        assert.doesNotMatch(completed, /いま暇をOFF|\"greeting\":\"test\"/);
+        assert.match(completed, /ホーム情報を取得できませんでした/);
       } else {
-        assert.match(completed, /暇状態: .*OFF/);
-        assert.doesNotMatch(completed, /暇状態の取得に失敗しました/);
+        assert.match(completed, /いまひまをON/);
+        assert.doesNotMatch(completed, /ホーム情報を取得できませんでした/);
       }
     } finally { screen.unmount(); }
   });
@@ -186,23 +196,23 @@ it('advances displayed expiry while a refresh remains pending without starting m
   try {
     screen.render();
     await setImmediate();
-    assert.match(screen.render(), /暇状態: .*ON/);
+    assert.match(screen.render(), /いま暇をOFF/);
     const pending = screen.deferProfiles();
     screen.advance(30_000);
     screen.refresh();
     await setImmediate();
     const requests = screen.requests;
     screen.advance(30_001);
-    screen.refresh();
-    assert.match(screen.render(), /暇状態: .*OFF/);
+    screen.tick();
+    assert.match(screen.render(), /いまひまをON/);
     screen.advance(30_000);
-    screen.refresh();
+    screen.tick();
     await setImmediate();
     assert.equal(screen.requests, requests);
-    assert.match(screen.render(), /暇状態: .*OFF/);
+    assert.match(screen.render(), /いまひまをON/);
     pending.resolve();
     await setImmediate();
-    assert.match(screen.render(), /暇状態: .*OFF/);
+    assert.match(screen.render(), /いまひまをON/);
   } finally { screen.unmount(); }
 });
 
@@ -231,21 +241,21 @@ for (const outcome of ['success', 'failure'] as const) {
       assert.equal(screen.writes, writes, 'obsolete completion must not update any state, including the clock');
       const result = screen.render();
       assert.match(result, /latest-profile/);
-      assert.doesNotMatch(result, /obsolete-profile|暇状態の取得に失敗しました/);
+      assert.doesNotMatch(result, /obsolete-profile|ホーム情報を取得できませんでした/);
     } finally { screen.unmount(); }
   });
 }
 
-it('does not supersede a slow request on periodic ticks, but accepts explicit refreshes', async () => {
+it('advances the timer without polling, then accepts an explicit refresh', async () => {
   const screen = createScreen();
   try {
     const pending = screen.deferProfiles();
     screen.render();
     await setImmediate();
     screen.advance(30_000);
-    screen.refresh();
+    screen.tick();
     screen.advance(30_000);
-    screen.refresh();
+    screen.tick();
     await setImmediate();
     assert.equal(screen.requests, 1);
     pending.resolve({ username: 'slow-profile' });
@@ -253,7 +263,7 @@ it('does not supersede a slow request on periodic ticks, but accepts explicit re
     assert.match(screen.render(), /slow-profile/);
     screen.refresh();
     await setImmediate();
-    assert.equal(screen.requests, 2, 'periodic refresh resumes after completion');
+    assert.equal(screen.requests, 2, 'explicit refresh works after the pending request');
   } finally { screen.unmount(); }
 });
 
@@ -269,7 +279,7 @@ it('an obsolete completion does not allow polling to supersede the latest pendin
     older.resolve({ username: 'obsolete' });
     await setImmediate();
     screen.advance(30_000);
-    screen.refresh();
+    screen.tick();
     await setImmediate();
     assert.equal(screen.requests, 2);
     latest.resolve({ username: 'latest' });
