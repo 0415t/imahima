@@ -21,10 +21,10 @@
 | Figma画面 | Node ID | 実装ファイル | 状況 |
 |---|---:|---|---|
 | UI kit | `94:205` | `constants/design-tokens.ts`, `constants/theme.ts`, `components/ui/button.tsx`, `components/ui/text-field.tsx`, `components/ui/switch.tsx`, `components/groups/group-card.tsx`, `components/screen-layout.tsx`, `components/navigation/bottom-navigation.tsx`, `app/(tabs)/_layout.tsx` | PR #75で共通UI実装済み。各機能画面で再利用 |
-| 01 ログイン | `94:219` | `app/sign-in.tsx`, `lib/auth.ts`, `lib/auth-form-validation.ts` | PR [#76](https://github.com/0415t/imahima/pull/76) (`a59fd13640ef35ce8c83cfbad7c0ef87d8dc4e1b`) 実装済み。既存セッション管理を再利用 |
+| 01 ログイン | `94:219` | `app/sign-in.tsx`, `lib/auth.ts`, `lib/auth-form-validation.ts` | PR [#76](https://github.com/0415t/imahima/pull/76) (`f781a3174fd79a6d00324b6ffe4b604dd398d4ad`) 実装済み。既存セッション管理を再利用 |
 | 02 新規登録 | `94:240` | `app/sign-in.tsx`, `lib/auth.ts`, `lib/display-name.ts`, `lib/auth-form-validation.ts` | PR [#76](https://github.com/0415t/imahima/pull/76) 実装済み。同画面内モード、1〜30 Unicode code points |
 | 03 メール認証待ち | `95:258` | `app/email-confirmation.tsx` | PR [#76](https://github.com/0415t/imahima/pull/76) 実装済み。確認待ち画面 |
-| 04 ホーム・暇OFF | `94:265` | `app/(tabs)/home.tsx` | PR [#77](https://github.com/0415t/imahima/pull/77) (`107dc00ed6bedbb0cbb77d161ce18ed197ce6b16`) 実装。暇ON導線、グループ一覧、読込・空・エラー状態 |
+| 04 ホーム・暇OFF | `94:265` | `app/(tabs)/home.tsx` | PR [#77](https://github.com/0415t/imahima/pull/77) (`b6f537267da54fe7d50baf427b5063857cd9ed91`) 実装済み。暇ON導線、グループ一覧、読込・空・エラー状態 |
 | 05 ホーム・暇ON | `94:284` | `app/(tabs)/home.tsx` | PR [#77](https://github.com/0415t/imahima/pull/77) 実装。OFF切替、残り時間、30分延長 |
 | 06 暇タイマー設定 | `94:303` | `app/(tabs)/timer-settings.tsx` | PR [#77](https://github.com/0415t/imahima/pull/77) 実装。30分・1時間・2時間・自動OFFなし |
 | 08 グループ一覧 | `94:328` | `app/(tabs)/groups/index.tsx` | PR [#78](https://github.com/0415t/imahima/pull/78), commit `305b71433ee05962e693aecab164df5b56b9eb85`; 既存APIで一覧・人数・暇人数を取得 |
