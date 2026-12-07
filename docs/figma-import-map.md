@@ -20,29 +20,29 @@
 
 | Figma画面 | Node ID | 実装ファイル | 状況 |
 |---|---:|---|---|
-| UI kit | `94:205` | `constants/design-tokens.ts`, `constants/theme.ts`, `components/ui/button.tsx`, `components/ui/text-field.tsx`, `components/ui/switch.tsx`, `components/groups/group-card.tsx`, `components/screen-layout.tsx`, `components/navigation/bottom-navigation.tsx`, `app/(tabs)/_layout.tsx` | 共通UI実装中。各画面への適用は次工程 |
+| UI kit | `94:205` | `constants/design-tokens.ts`, `constants/theme.ts`, `components/ui/button.tsx`, `components/ui/text-field.tsx`, `components/ui/switch.tsx`, `components/groups/group-card.tsx`, `components/screen-layout.tsx`, `components/navigation/bottom-navigation.tsx`, `app/(tabs)/_layout.tsx` | PR #75で共通UI実装済み。各機能画面で再利用 |
 | 01 ログイン | `94:219` | `app/sign-in.tsx`, `lib/auth.ts`, `lib/auth-form-validation.ts` | PR [#76](https://github.com/0415t/imahima/pull/76) (`a59fd13640ef35ce8c83cfbad7c0ef87d8dc4e1b`) 実装済み。既存セッション管理を再利用 |
 | 02 新規登録 | `94:240` | `app/sign-in.tsx`, `lib/auth.ts`, `lib/display-name.ts`, `lib/auth-form-validation.ts` | PR [#76](https://github.com/0415t/imahima/pull/76) 実装済み。同画面内モード、1〜30 Unicode code points |
 | 03 メール認証待ち | `95:258` | `app/email-confirmation.tsx` | PR [#76](https://github.com/0415t/imahima/pull/76) 実装済み。確認待ち画面 |
 | 04 ホーム・暇OFF | `94:265` | `app/(tabs)/home.tsx` | PR [#77](https://github.com/0415t/imahima/pull/77) (`107dc00ed6bedbb0cbb77d161ce18ed197ce6b16`) 実装。暇ON導線、グループ一覧、読込・空・エラー状態 |
 | 05 ホーム・暇ON | `94:284` | `app/(tabs)/home.tsx` | PR [#77](https://github.com/0415t/imahima/pull/77) 実装。OFF切替、残り時間、30分延長 |
 | 06 暇タイマー設定 | `94:303` | `app/(tabs)/timer-settings.tsx` | PR [#77](https://github.com/0415t/imahima/pull/77) 実装。30分・1時間・2時間・自動OFFなし |
-| 08 グループ一覧 | `94:328` | `app/(tabs)/groups/index.tsx` | `feat/figma-groups` 実装。既存APIで一覧・人数・暇人数を取得 |
-| 09 グループ詳細 | `94:342` | `app/(tabs)/groups/[id].tsx` | `feat/figma-groups` 実装。メンバー状態と設定・招待・退出導線 |
-| 10 グループ作成 | `94:374` | `app/(tabs)/groups/create.tsx` | `feat/figma-groups` 実装。1〜30 Unicode code points |
-| 11 グループ参加 | `94:393` | `app/(tabs)/groups/join.tsx` | `feat/figma-groups` 実装。大文字小文字を保つ招待コード |
-| 12 グループ招待 | `94:413` | `app/(tabs)/groups/[id]/invite.tsx` | `feat/figma-groups` 実装。既存コード取得・共有 |
-| 13 グループ設定（作成者） | `94:437` | `app/(tabs)/groups/[id]/settings.tsx` | `feat/figma-groups` 実装。作成者のみ名称変更。権限はサーバーで再検証 |
-| 13 グループ設定（メンバー） | `95:378` | `app/(tabs)/groups/[id]/settings.tsx` | `feat/figma-groups` 実装。一般メンバーは退出操作のみ |
-| 13 グループ退出確認 | `95:399` | `app/(tabs)/groups/[id]/leave.tsx` | `feat/figma-groups` 実装。確認後に既存退出APIを呼び出す |
-| 14 グループチャット | `94:457` | `app/(tabs)/groups/[id]/chat.tsx` | `feat/figma-chat` 実装。既存履歴・イベント・送信・削除APIを利用 |
-| 14 グループチャット・Web | `95:305` | `app/(tabs)/groups/[id]/chat.tsx` | `feat/figma-chat` 実装。同一画面でPC幅のレイアウトに調整 |
-| 14 メッセージ削除確認 | `95:349` | `app/(tabs)/groups/[id]/chat.tsx` | `feat/figma-chat` 実装。本人のメッセージを確認後に削除 |
-| 14 メッセージ削除確認・Web | `95:361` | `app/(tabs)/groups/[id]/chat.tsx` | `feat/figma-chat` 実装。同じ削除確認モーダルをWebで表示 |
-| 15 マイページ | `94:494` | `app/(tabs)/account.tsx` | `feat/figma-account` 実装。プロフィール、参加グループ数、暇状態、設定導線 |
-| 16 プロフィール編集 | `94:524` | `app/(tabs)/account/profile.tsx`, `lib/display-name.ts` | `feat/figma-account` 実装。既存の1〜30 Unicode code points検証を再利用 |
-| 17 設定 | `94:547` | `app/(tabs)/account/settings.tsx` | `feat/figma-account` 実装。既存API経由で3種類の通知設定を更新 |
-| 18 ログアウト確認 | `94:586` | `app/(tabs)/account/settings.tsx`, `lib/logout.ts` | `feat/figma-account` 実装。確認後に既存logoutFlowを呼び出す |
+| 08 グループ一覧 | `94:328` | `app/(tabs)/groups/index.tsx` | PR [#78](https://github.com/0415t/imahima/pull/78), commit `305b71433ee05962e693aecab164df5b56b9eb85`; 既存APIで一覧・人数・暇人数を取得 |
+| 09 グループ詳細 | `94:342` | `app/(tabs)/groups/[id].tsx` | PR [#78](https://github.com/0415t/imahima/pull/78); メンバー状態と設定・招待・退出導線 |
+| 10 グループ作成 | `94:374` | `app/(tabs)/groups/create.tsx` | PR [#78](https://github.com/0415t/imahima/pull/78); 1〜30 Unicode code points |
+| 11 グループ参加 | `94:393` | `app/(tabs)/groups/join.tsx` | PR [#78](https://github.com/0415t/imahima/pull/78); 大文字小文字を保つ招待コード |
+| 12 グループ招待 | `94:413` | `app/(tabs)/groups/[id]/invite.tsx` | PR [#78](https://github.com/0415t/imahima/pull/78); 既存コード取得・共有 |
+| 13 グループ設定（作成者） | `94:437` | `app/(tabs)/groups/[id]/settings.tsx` | PR [#78](https://github.com/0415t/imahima/pull/78); 作成者のみ名称変更。権限はサーバーで再検証 |
+| 13 グループ設定（メンバー） | `95:378` | `app/(tabs)/groups/[id]/settings.tsx` | PR [#78](https://github.com/0415t/imahima/pull/78); 一般メンバーは退出操作のみ |
+| 13 グループ退出確認 | `95:399` | `app/(tabs)/groups/[id]/leave.tsx` | PR [#78](https://github.com/0415t/imahima/pull/78); 確認後に既存退出APIを呼び出す |
+| 14 グループチャット | `94:457` | `app/(tabs)/groups/[id]/chat.tsx` | PR [#79](https://github.com/0415t/imahima/pull/79), commit `7d3ab8d16e28c31cd8c3edda5445d6470d0d49bf`; 既存APIを再利用 |
+| 14 グループチャット・Web | `95:305` | `app/(tabs)/groups/[id]/chat.tsx` | PR [#79](https://github.com/0415t/imahima/pull/79); 同一画面でPC幅のレイアウトに調整 |
+| 14 メッセージ削除確認 | `95:349` | `app/(tabs)/groups/[id]/chat.tsx` | PR [#79](https://github.com/0415t/imahima/pull/79); 本人のメッセージを確認後に削除 |
+| 14 メッセージ削除確認・Web | `95:361` | `app/(tabs)/groups/[id]/chat.tsx` | PR [#79](https://github.com/0415t/imahima/pull/79); 同じ削除確認モーダルをWebで表示 |
+| 15 マイページ | `94:494` | `app/(tabs)/account.tsx` | PR [#80](https://github.com/0415t/imahima/pull/80), commit `ff29e3c44f978a79184c38d8dacfe754d7d176d8`; プロフィール、参加グループ数、暇状態、設定導線 |
+| 16 プロフィール編集 | `94:524` | `app/(tabs)/account/profile.tsx`, `lib/display-name.ts` | PR [#80](https://github.com/0415t/imahima/pull/80); 既存の1〜30 Unicode code points検証を再利用 |
+| 17 設定 | `94:547` | `app/(tabs)/account/settings.tsx` | PR [#80](https://github.com/0415t/imahima/pull/80); 既存API経由で3種類の通知設定を更新 |
+| 18 ログアウト確認 | `94:586` | `app/(tabs)/account/settings.tsx`, `lib/logout.ts` | PR [#80](https://github.com/0415t/imahima/pull/80); 確認後に既存logoutFlowを呼び出す |
 
 画面パスはExpo Routerの実装に合わせて確定済み。機能ブランチ上の変更は各PRの順序で取り込む。
 
