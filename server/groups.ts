@@ -9,6 +9,7 @@ export type GroupResult = { status: number; data: unknown };
 export type GroupDependencies = {
   getUserId: (token: string) => Promise<{ userId: string | null; error: unknown | null }>;
   isMember: (userId: string, roomId: string) => Promise<boolean>;
+  getDetails?: (userId: string, roomId: string) => Promise<{ id: string; name: string; isCreator: boolean } | null>;
   execute: (operation: GroupOperation, userId: string, args: Record<string, unknown>) => Promise<GroupResult>;
   consumeRate: (key: string, maximum: number) => Promise<boolean>;
   rateSecret: string;
@@ -32,6 +33,21 @@ export function groupRouter(deps: GroupDependencies) {
       res.locals.userId = auth.userId;
       next();
     } catch { if (!res.headersSent && !res.destroyed) res.status(503).json({ error: 'Authentication unavailable' }); }
+  });
+
+  router.get('/:id', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const roomId = req.params.id;
+    if (typeof roomId !== 'string' || !uuid.test(roomId)) { res.status(400).json({ error: 'Invalid group ID' }); return; }
+    try {
+      const userId = res.locals.userId as string;
+      if (!await requestStep(() => deps.isMember(userId, roomId))) { res.status(404).json({ error: 'Group not found' }); return; }
+      if (!deps.getDetails) { res.status(503).json({ error: 'Group service unavailable' }); return; }
+      const details = await requestStep(() => deps.getDetails!(userId, roomId));
+      if (!details) { res.status(404).json({ error: 'Group not found' }); return; }
+      if (details.id !== roomId || typeof details.name !== 'string' || typeof details.isCreator !== 'boolean') throw Error('Invalid group metadata');
+      res.json({ id: details.id, name: details.name, is_creator: details.isCreator });
+    } catch { if (!res.headersSent && !res.destroyed) res.status(503).json({ error: 'Group service unavailable' }); }
   });
 
   const route = (method: 'get' | 'post' | 'delete' | 'patch', path: string, operation: GroupOperation) => {

@@ -1,0 +1,40 @@
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Share, StyleSheet, Text, View } from 'react-native';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+
+import { ScreenLayout } from '@/components/screen-layout';
+import { Button } from '@/components/ui/button';
+import { DesignTokens } from '@/constants/design-tokens';
+import { getInviteCode } from '@/lib/groups-api';
+
+export default function GroupInviteScreen() {
+  const router = useRouter();
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const [code, setCode] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    void getInviteCode(id).then(result => { if (active) setCode(result.invite_code); })
+      .catch(reason => { if (active) setError(reason instanceof Error ? reason.message : '招待コードを取得できませんでした。'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [id]);
+  return <ScreenLayout title="グループ招待" contentStyle={styles.body}>
+    <Text style={styles.title}>招待コードで、{ '\n' }友達を招待しよう。</Text>
+    <Text style={styles.description}>このコードを友達に共有してください。</Text>
+    {loading ? <ActivityIndicator color={DesignTokens.colors.primary} /> : null}
+    {code ? <View style={styles.codeCard}><Text style={styles.code}>{code}</Text><Text style={styles.caption}>招待コード</Text></View> : null}
+    {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+    <Button title="コードを共有" disabled={!code} onPress={() => { if (code) void Share.share({ message: `グループに参加してね！招待コード: ${code}` }); }} />
+    <Button title="戻る" variant="outline" onPress={() => router.back()} />
+  </ScreenLayout>;
+}
+
+const styles = StyleSheet.create({
+  body: { gap: 18 }, title: { color: DesignTokens.colors.text, fontSize: 25, lineHeight: 38, fontWeight: '700' },
+  description: { color: DesignTokens.colors.muted, fontSize: 13, lineHeight: 20 },
+  codeCard: { minHeight: 120, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: DesignTokens.colors.secondary, gap: 8 },
+  code: { color: DesignTokens.colors.primary, fontSize: 32, fontWeight: '800', letterSpacing: 4 }, caption: { color: DesignTokens.colors.muted, fontSize: 12 },
+  error: { color: DesignTokens.colors.danger, backgroundColor: DesignTokens.colors.dangerBackground, padding: 12, borderRadius: 12 },
+});

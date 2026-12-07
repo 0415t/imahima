@@ -6,6 +6,7 @@ const files = [
   'tests/test-auth-classification.ts',
   'tests/test-auth-form-validation.ts',
   'tests/test-home-state.ts',
+  'tests/test-group-form-validation.ts',
   'tests/test-signup-display-name.ts',
   'tests/test-availability-display.ts',
   'tests/test-chat-message-notifications.ts',

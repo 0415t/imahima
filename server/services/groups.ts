@@ -5,6 +5,13 @@ export function groupService(client: SupabaseClient, getUserId: GroupDependencie
   return {
     getUserId,
     rateSecret: process.env.GROUP_RATE_SECRET ?? process.env.SUPABASE_SERVICE_ROLE_KEY!,
+    getDetails: async (userId, roomId) => {
+      const { data, error } = await client.from('rooms').select('id,room_name,mvp_created_by')
+        .eq('id', roomId).is('mvp_archived_at', null).maybeSingle();
+      if (error) throw new Error('Group metadata query failed');
+      if (!data) return null;
+      return { id: data.id, name: data.room_name, isCreator: data.mvp_created_by === userId };
+    },
     isMember: async (userId, roomId) => {
       const { data, error } = await client.from('room_members').select('room_id')
         .eq('room_id', roomId).eq('user_id', userId).maybeSingle();

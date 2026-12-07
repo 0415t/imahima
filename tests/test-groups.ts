@@ -27,6 +27,7 @@ describe('Group API authorization and contracts', () => {
     deps = {
       getUserId: async () => ({ userId: 'actor', error: null }),
       isMember: async () => true,
+      getDetails: async (actor, room) => ({ id: room, name: 'Friends', isCreator: actor === 'actor' }),
       consumeRate: async (key) => { rateCalls.push(key); return true; },
       rateSecret: 'test-only-secret',
       execute: async (operation, actor, args) => {
@@ -57,7 +58,7 @@ describe('Group API authorization and contracts', () => {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   it('requires authentication on every route', async () => {
-    for (const [path, method] of [['', 'GET'], ['', 'POST'], ['/join', 'POST'], [`/${roomId}/members`, 'GET'], [`/${roomId}/invite-code`, 'GET'], [`/${roomId}/members/me`, 'DELETE'], [`/${roomId}`, 'PATCH']]) {
+    for (const [path, method] of [['', 'GET'], ['', 'POST'], ['/join', 'POST'], [`/${roomId}`, 'GET'], [`/${roomId}/members`, 'GET'], [`/${roomId}/invite-code`, 'GET'], [`/${roomId}/members/me`, 'DELETE'], [`/${roomId}`, 'PATCH']]) {
       assert.equal((await fetch(base + path, { method })).status, 401);
     }
     assert.equal(calls.length, 0); assert.equal(rateCalls.length, 0);
@@ -116,10 +117,16 @@ describe('Group API authorization and contracts', () => {
   });
   it('checks membership before members, invitation retrieval and leave', async () => {
     deps.isMember = async () => false;
-    for (const [path, method] of [[`/${roomId}/members`, 'GET'], [`/${roomId}/invite-code`, 'GET'], [`/${roomId}/members/me`, 'DELETE'], [`/${roomId}`, 'PATCH']]) {
+    for (const [path, method] of [[`/${roomId}`, 'GET'], [`/${roomId}/members`, 'GET'], [`/${roomId}/invite-code`, 'GET'], [`/${roomId}/members/me`, 'DELETE'], [`/${roomId}`, 'PATCH']]) {
       assert.equal((await request(path, method)).status, 404);
     }
     assert.equal(calls.length, 0);
+  });
+  it('returns group metadata and creator status only after current membership is confirmed', async () => {
+    const response = await request(`/${roomId}`);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { id: roomId, name: 'Friends', is_creator: true });
+    assert.equal(response.headers.get('cache-control'), 'no-store');
   });
   it('propagates transactional rename authorization from the transactional RPC', async () => {
     deps.execute = async () => ({ status: 403, data: { error: 'Creator access required' } });

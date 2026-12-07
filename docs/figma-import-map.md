@@ -27,14 +27,14 @@
 | 04 ホーム・暇OFF | `94:265` | `app/(tabs)/home.tsx` | PR [#77](https://github.com/0415t/imahima/pull/77) (`107dc00ed6bedbb0cbb77d161ce18ed197ce6b16`) 実装。暇ON導線、グループ一覧、読込・空・エラー状態 |
 | 05 ホーム・暇ON | `94:284` | `app/(tabs)/home.tsx` | PR [#77](https://github.com/0415t/imahima/pull/77) 実装。OFF切替、残り時間、30分延長 |
 | 06 暇タイマー設定 | `94:303` | `app/(tabs)/timer-settings.tsx` | PR [#77](https://github.com/0415t/imahima/pull/77) 実装。30分・1時間・2時間・自動OFFなし |
-| 08 グループ一覧 | `94:328` | 予定: `app/(tabs)/groups/index.tsx` | 未実装 |
-| 09 グループ詳細 | `94:342` | 予定: `app/(tabs)/groups/[id].tsx` | 未実装 |
-| 10 グループ作成 | `94:374` | 予定: `app/(tabs)/groups/create.tsx` | 未実装 |
-| 11 グループ参加 | `94:393` | 予定: `app/(tabs)/groups/join.tsx` | 未実装 |
-| 12 グループ招待 | `94:413` | 予定: `app/(tabs)/groups/[id]/invite.tsx` | 未実装 |
-| 13 グループ設定（作成者） | `94:437` | 予定: `app/(tabs)/groups/[id]/settings.tsx` | 未実装。現在のメンバー状態も判定する |
-| 13 グループ設定（メンバー） | `95:378` | 予定: `app/(tabs)/groups/[id]/settings.tsx` | 未実装。権限状態の表示差分 |
-| 13 グループ退出確認 | `95:399` | 予定: `components/ui/confirm-dialog.tsx` | 未実装。共通確認UIとして実装予定 |
+| 08 グループ一覧 | `94:328` | `app/(tabs)/groups/index.tsx` | `feat/figma-groups` 実装。既存APIで一覧・人数・暇人数を取得 |
+| 09 グループ詳細 | `94:342` | `app/(tabs)/groups/[id].tsx` | `feat/figma-groups` 実装。メンバー状態と設定・招待・退出導線 |
+| 10 グループ作成 | `94:374` | `app/(tabs)/groups/create.tsx` | `feat/figma-groups` 実装。1〜30 Unicode code points |
+| 11 グループ参加 | `94:393` | `app/(tabs)/groups/join.tsx` | `feat/figma-groups` 実装。大文字小文字を保つ招待コード |
+| 12 グループ招待 | `94:413` | `app/(tabs)/groups/[id]/invite.tsx` | `feat/figma-groups` 実装。既存コード取得・共有 |
+| 13 グループ設定（作成者） | `94:437` | `app/(tabs)/groups/[id]/settings.tsx` | `feat/figma-groups` 実装。作成者のみ名称変更。権限はサーバーで再検証 |
+| 13 グループ設定（メンバー） | `95:378` | `app/(tabs)/groups/[id]/settings.tsx` | `feat/figma-groups` 実装。一般メンバーは退出操作のみ |
+| 13 グループ退出確認 | `95:399` | `app/(tabs)/groups/[id]/leave.tsx` | `feat/figma-groups` 実装。確認後に既存退出APIを呼び出す |
 | 14 グループチャット | `94:457` | 予定: `app/(tabs)/groups/[id]/chat.tsx` | 未実装 |
 | 14 グループチャット・Web | `95:305` | 予定: `app/(tabs)/groups/[id]/chat.tsx` | 未実装。同一画面のPC向けレイアウト |
 | 14 メッセージ削除確認 | `95:349` | 予定: `components/ui/confirm-dialog.tsx` | 未実装 |
