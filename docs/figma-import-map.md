@@ -10,9 +10,9 @@
 | File key | `shP8d8Pp23r9VCu647zkLJ` |
 | 対象ページ | 取り込み (`94:204`) |
 | 基準コミット | [`4ad19227bfd1b5467bc5370797bf01811da3dd02`](https://github.com/0415t/imahima/commit/4ad19227bfd1b5467bc5370797bf01811da3dd02) |
-| Figma確認日 | 2026-12-05（前回事前調査。正確な時刻は記録なし） |
+| Figma確認日 | 2026-12-05（UI kit `94:205` をMCPで再確認。時刻の記録なし） |
 | Figmaバージョン | MCPメタデータから取得できず |
-| 取り込み状況 | 未着手。既存画面・部品は下表で「既存基礎あり」と明記 |
+| 取り込み状況 | 共通UIを `feat/design-foundation` で実装中。コミット・PRは未作成 |
 
 対象ページの直接の子はUI kit 1件と画面22件。画面番号07は存在しない。Figmaの変数定義・正確なフォント名・実際のPrototype接続は前回事前調査で取得できていない。画面名に付いた遷移ラベルだけを、確定済みの実遷移として扱わない。
 
@@ -20,7 +20,7 @@
 
 | Figma画面 | Node ID | 実装ファイル | 状況 |
 |---|---:|---|---|
-| UI kit | `94:205` | 既存: `constants/theme.ts`, `components/themed-text.tsx`, `components/themed-view.tsx`, `components/ui/icon-symbol*.tsx`。予定: 共通部品（下表） | 既存基礎あり。Figma基準への適用は未着手 |
+| UI kit | `94:205` | `constants/design-tokens.ts`, `constants/theme.ts`, `components/ui/button.tsx`, `components/ui/text-field.tsx`, `components/ui/switch.tsx`, `components/groups/group-card.tsx`, `components/screen-layout.tsx`, `components/navigation/bottom-navigation.tsx`, `app/(tabs)/_layout.tsx` | 共通UI実装中。各画面への適用は次工程 |
 | 01 ログイン | `94:219` | `app/sign-in.tsx`, `lib/auth.ts` | 既存基礎あり。Figma取り込み未着手 |
 | 02 新規登録 | `94:240` | `app/sign-in.tsx`, `lib/auth.ts`, `lib/display-name.ts` | 既存基礎あり。同じ画面内の登録モード。Figma取り込み未着手 |
 | 03 メール認証待ち | `95:258` | 予定: `app/email-confirmation.tsx` | 未実装 |
@@ -50,18 +50,18 @@
 
 | Figma要素 | 対応先 | 状況 |
 |---|---|---|
-| 色・文字・余白・角丸 | 既存 `constants/theme.ts` と `components/themed-*` をFigma基準に更新 | 既存基礎あり。デザイントークン未確定 |
-| アイコン | 既存 `components/ui/icon-symbol.tsx`, `icon-symbol.ios.tsx` とアセット | 既存基礎あり。Figmaアイコンとの照合未着手 |
-| Primary / Secondary / Outline / Dangerボタン | 予定: `components/ui/button.tsx` | 未実装 |
-| 入力欄 | 予定: `components/ui/text-field.tsx` | 未実装。ログイン画面には画面内の入力欄あり |
-| On/Offスイッチ | 予定: `components/ui/switch.tsx` | 未実装 |
-| グループカード | 予定: `components/groups/group-card.tsx` | 未実装 |
-| ヘッダー・画面枠・タブナビゲーション | 既存 `app/(tabs)/_layout.tsx` を更新、予定: `components/navigation/*` | 既存の認証ガードあり。Figmaナビゲーション未実装 |
+| 色・文字・余白・角丸 | `constants/design-tokens.ts`, `constants/theme.ts`, `components/themed-text.tsx` | 実装中。UI kitで確認できた色・サイズを定義。日本語フォントはOS標準フォールバック |
+| アイコン | `assets/figma/ui-kit/nav-*.svg` と既存 `components/ui/icon-symbol*.tsx` | UI kitのナビアイコンSVGを取得し、共通ナビから使用 |
+| Primary / Secondary / Outline / Dangerボタン | `components/ui/button.tsx` | 実装中 |
+| 入力欄 | `components/ui/text-field.tsx` | 実装中。画面接続は次工程 |
+| On/Offスイッチ | `components/ui/switch.tsx`, `assets/figma/ui-kit/switch-*.svg` | 実装中。FigmaのON/OFF SVGを使用 |
+| グループカード | `components/groups/group-card.tsx` | 実装中。データ接続は次工程 |
+| ヘッダー・画面枠・タブナビゲーション | `components/screen-layout.tsx`, `components/navigation/bottom-navigation.tsx`, `app/(tabs)/_layout.tsx` | 実装中。既存の認証ガードを維持 |
 | ローディング・エラー・空データ | 画面ごとの既存状態を活用し、必要な共通表示を `components/ui/*` に追加 | 画面単位の基礎あり。共通部品は未実装 |
 | 確認ダイアログ | 予定: `components/ui/confirm-dialog.tsx` | 未実装 |
 | チャットレイアウト・メッセージ・入力欄 | 予定: `components/chat/*` | 未実装。PC用レイアウトも同じ機能画面内で対応 |
 
-UI kitの注記は8px間隔、16px角丸、390×844を基準とする。スクリーンショットでは緑系の主要色、淡色の補助色、危険操作色を確認した。色の数値・フォント・ウェイトはFigma変数またはスタイルから再取得して確定する。
+UI kitの注記は8px間隔、16px角丸、390×844を基準とする。UI kit node `94:205` の再確認で、主色 `#16775a`、補助色 `#e3f5e9`、文字色 `#203d36`、補助文字色 `#6b7c76`、枠線 `#dfe7df`、危険色 `#b84949` / `#fff0ee`、ボタン高さ52px、入力欄高さ54px、グループカード高さ94px、スイッチ48×28pxを確認した。FigmaのフォントはNoto Sans JP表記だが、アプリにはフォント資産がないためOS標準フォントを使う。
 
 ## 確定済みの取り込み方針
 

@@ -4,18 +4,19 @@
  */
 
 import { Platform } from 'react-native';
+import { DesignTokens } from '@/constants/design-tokens';
 
-const tintColorLight = '#0a7ea4';
+const tintColor = DesignTokens.colors.primary;
 const tintColorDark = '#fff';
 
 export const Colors = {
   light: {
-    text: '#11181C',
-    background: '#fff',
-    tint: tintColorLight,
-    icon: '#687076',
-    tabIconDefault: '#687076',
-    tabIconSelected: tintColorLight,
+    text: DesignTokens.colors.text,
+    background: DesignTokens.colors.surface,
+    tint: tintColor,
+    icon: DesignTokens.colors.muted,
+    tabIconDefault: DesignTokens.colors.muted,
+    tabIconSelected: tintColor,
   },
   dark: {
     text: '#ECEDEE',
