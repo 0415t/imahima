@@ -10,6 +10,7 @@ const files = [
   'tests/test-chat.ts',
   'tests/test-device-key.ts',
   'tests/test-design-tokens.mjs',
+  'tests/test-ui-review-regressions.mjs',
   'tests/test-extend-from-notification.ts',
   'tests/test-free-end-action.ts',
   'tests/test-free-end-notifications.ts',

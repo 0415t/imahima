@@ -1,6 +1,7 @@
 import { Image } from 'expo-image';
 import type { BottomTabBarProps } from 'expo-router/build/react-navigation/bottom-tabs';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Keyboard, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { DesignTokens } from '@/constants/design-tokens';
@@ -35,6 +36,27 @@ function iconKeyForRoute(routeName: string): keyof typeof icons | null {
 
 export function BottomNavigation({ state, descriptors, navigation }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
+  const currentRoute = state.routes[state.index];
+  const hideOnKeyboard = currentRoute
+    ? Boolean(descriptors[currentRoute.key]?.options.tabBarHideOnKeyboard)
+    : false;
+  const [, setKeyboardRevision] = useState(0);
+
+  useEffect(() => {
+    if (!hideOnKeyboard || (Platform.OS !== 'ios' && Platform.OS !== 'android')) return;
+
+    // Android emits keyboardDid* events only, so use the shared completed-state events on iOS too.
+    const refreshVisibility = () => setKeyboardRevision((revision) => revision + 1);
+    const showSubscription = Keyboard.addListener('keyboardDidShow', refreshVisibility);
+    const hideSubscription = Keyboard.addListener('keyboardDidHide', refreshVisibility);
+
+    return () => {
+      showSubscription.remove();
+      hideSubscription.remove();
+    };
+  }, [hideOnKeyboard]);
+
+  if (hideOnKeyboard && Keyboard.isVisible()) return null;
 
   return (
     <View style={[styles.container, { height: DesignTokens.sizes.navigationHeight + insets.bottom, paddingBottom: 12 + insets.bottom }]}>

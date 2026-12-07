@@ -8,7 +8,8 @@ import { TextField } from '@/components/ui/text-field';
 import { Redirect } from 'expo-router';
 
 export default function UiKitPreview() {
-  const [enabled, setEnabled] = useState(false);
+  const [offSwitchEnabled, setOffSwitchEnabled] = useState(false);
+  const [onSwitchEnabled, setOnSwitchEnabled] = useState(true);
   if (!__DEV__) return <Redirect href="/(tabs)/home" />;
 
   return (
@@ -18,8 +19,8 @@ export default function UiKitPreview() {
       <Button title="ボタン" variant="outline" />
       <Button title="ボタン" variant="danger" />
       <TextField placeholder="入力してください" />
-      <Switch accessibilityLabel="通知設定" value={enabled} onValueChange={setEnabled} />
-      <Switch accessibilityLabel="通知設定（ON）" value onValueChange={setEnabled} />
+      <Switch accessibilityLabel="通知設定" value={offSwitchEnabled} onValueChange={setOffSwitchEnabled} />
+      <Switch accessibilityLabel="通知設定（ON）" value={onSwitchEnabled} onValueChange={setOnSwitchEnabled} />
       <GroupCard title="いつメン" subtitle="3人が暇 · メンバー8人" />
     </ScreenLayout>
   );

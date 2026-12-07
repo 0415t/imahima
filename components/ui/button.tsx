@@ -18,13 +18,14 @@ const variants = {
   danger: { backgroundColor: DesignTokens.colors.dangerBackground, color: DesignTokens.colors.danger, borderColor: 'transparent' },
 } as const;
 
-export function Button({ title, variant = 'primary', loading = false, disabled = false, style, ...props }: ButtonProps) {
+export function Button({ title, variant = 'primary', loading = false, disabled = false, accessibilityLabel = title, style, ...props }: ButtonProps) {
   const colors = variants[variant];
   const unavailable = disabled || loading;
 
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
       disabled={unavailable}
       style={({ pressed }) => [
         styles.button,

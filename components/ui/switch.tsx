@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { Pressable, StyleSheet, type ViewStyle, type StyleProp } from 'react-native';
+import { Platform, Pressable, StyleSheet, type ViewStyle, type StyleProp } from 'react-native';
 
 import { DesignTokens } from '@/constants/design-tokens';
 
@@ -17,13 +17,28 @@ export type SwitchProps = {
 };
 
 export function Switch({ value, onValueChange, disabled = false, accessibilityLabel, style }: SwitchProps) {
+  const onPress = () => {
+    if (!disabled) onValueChange(!value);
+  };
+  const onKeyDown = (event: {
+    key?: string;
+    nativeEvent?: { key?: string };
+    preventDefault(): void;
+  }) => {
+    const key = event.nativeEvent?.key ?? event.key;
+    if (key !== ' ' && key !== 'Spacebar') return;
+    event.preventDefault();
+    if (!disabled) onValueChange(!value);
+  };
+
   return (
     <Pressable
       accessibilityLabel={accessibilityLabel}
       accessibilityRole="switch"
       accessibilityState={{ checked: value, disabled }}
       disabled={disabled}
-      onPress={() => onValueChange(!value)}
+      onPress={onPress}
+      {...(Platform.OS === 'web' ? { onKeyDown } : {})}
       style={[styles.switch, disabled ? styles.disabled : undefined, style]}>
       <Image
         accessible={false}
