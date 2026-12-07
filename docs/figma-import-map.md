@@ -24,9 +24,9 @@
 | 01 ログイン | `94:219` | `app/sign-in.tsx`, `lib/auth.ts`, `lib/auth-form-validation.ts` | PR [#76](https://github.com/0415t/imahima/pull/76) (`a59fd13640ef35ce8c83cfbad7c0ef87d8dc4e1b`) 実装済み。既存セッション管理を再利用 |
 | 02 新規登録 | `94:240` | `app/sign-in.tsx`, `lib/auth.ts`, `lib/display-name.ts`, `lib/auth-form-validation.ts` | PR [#76](https://github.com/0415t/imahima/pull/76) 実装済み。同画面内モード、1〜30 Unicode code points |
 | 03 メール認証待ち | `95:258` | `app/email-confirmation.tsx` | PR [#76](https://github.com/0415t/imahima/pull/76) 実装済み。確認待ち画面 |
-| 04 ホーム・暇OFF | `94:265` | `app/(tabs)/home.tsx` | 既存基礎あり。Figma取り込み未着手 |
-| 05 ホーム・暇ON | `94:284` | `app/(tabs)/home.tsx` | 既存基礎あり。状態差分として実装予定 |
-| 06 暇タイマー設定 | `94:303` | 予定: `app/timer-settings.tsx` | 未実装 |
+| 04 ホーム・暇OFF | `94:265` | `app/(tabs)/home.tsx` | `feat/figma-home` 実装。暇ON導線、グループ一覧、読込・空・エラー状態 |
+| 05 ホーム・暇ON | `94:284` | `app/(tabs)/home.tsx` | `feat/figma-home` 実装。OFF切替、残り時間、30分延長 |
+| 06 暇タイマー設定 | `94:303` | `app/(tabs)/timer-settings.tsx` | `feat/figma-home` 実装。30分・1時間・2時間・自動OFFなし |
 | 08 グループ一覧 | `94:328` | 予定: `app/(tabs)/groups/index.tsx` | 未実装 |
 | 09 グループ詳細 | `94:342` | 予定: `app/(tabs)/groups/[id].tsx` | 未実装 |
 | 10 グループ作成 | `94:374` | 予定: `app/(tabs)/groups/create.tsx` | 未実装 |

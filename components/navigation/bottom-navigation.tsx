@@ -56,7 +56,7 @@ export function BottomNavigation({ state, descriptors, navigation }: BottomTabBa
     };
   }, [hideOnKeyboard]);
 
-  if (hideOnKeyboard && Keyboard.isVisible()) return null;
+  if (!currentRoute || !iconKeyForRoute(currentRoute.name) || (hideOnKeyboard && Keyboard.isVisible())) return null;
 
   return (
     <View style={[styles.container, { height: DesignTokens.sizes.navigationHeight + insets.bottom, paddingBottom: 12 + insets.bottom }]}>
