@@ -132,7 +132,7 @@ Only managed Android/iOS physical devices and synthetic accounts on the DEV proj
 
 | Setting | Phase 2 requirement |
 | --- | --- |
-| NODE_ENV | non-production on local API; this does not enable sending by itself |
+| NODE_ENV | development on the DEV API; this does not enable sending by itself |
 | PUSH_DELIVERY_MODE | controlled-test |
 | PUSH_CONTROLLED_SUPABASE_URL | https://wkghgmjennvlcrnuthtd.supabase.co, match server origin |
 | PUSH_CONTROLLED_TOKEN_SHA256 | comma-separated lowercase SHA-256 of exact managed Expo token strings; operator-controlled, not client supplied |
