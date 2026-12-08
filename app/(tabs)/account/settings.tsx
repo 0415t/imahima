@@ -21,6 +21,7 @@ export default function AccountSettingsScreen() {
   const [saving, setSaving] = useState(false);
   const [showLogout, setShowLogout] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -29,7 +30,7 @@ export default function AccountSettingsScreen() {
       .catch(reason => { if (active) setError(reason instanceof Error ? reason.message : '設定を読み込めませんでした。'); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, []);
+  }, [reload]);
 
   async function toggle(key: keyof NotificationSettings) {
     if (!settings || saving) return;
@@ -60,6 +61,7 @@ export default function AccountSettingsScreen() {
         ))}
       </View>
       {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+      {!loading && error ? <Button title="通知設定を再読み込み" variant="outline" onPress={() => { setError(null); setLoading(true); setReload(value => value + 1); }} /> : null}
       <Button title="ログアウト" variant="danger" onPress={() => setShowLogout(true)} disabled={saving || loading} />
       <Text style={styles.version}>imahima　v1.0.0</Text>
     </ScreenLayout>

@@ -12,6 +12,8 @@ const files = [
   'tests/test-availability-display.ts',
   'tests/test-chat-message-notifications.ts',
   'tests/test-chat-state.ts',
+  'tests/test-operation-lock.ts',
+  'tests/test-invite-sharing.ts',
   'tests/test-chat.ts',
   'tests/test-device-key.ts',
   'tests/test-design-tokens.mjs',

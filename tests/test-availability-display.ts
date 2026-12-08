@@ -6,6 +6,7 @@ import { loadSource } from './helpers/load-source';
 function createScreen() {
   let now = Date.parse('2026-11-17T12:00:00Z');
   let fail = false;
+  let failGroups = false;
   let cursor = 0;
   let dirty = false;
   let writes = 0;
@@ -76,7 +77,7 @@ function createScreen() {
     } },
   }, {
     React: react,
-    fetch: async () => ({ ok: true, status: 200, json: async () => ({ groups: [] }) }),
+    fetch: async () => ({ ok: !failGroups, status: failGroups ? 503 : 200, json: async () => ({ groups: [] }) }),
     Date: class extends Date { static now() { return now; } },
     setInterval(callback: () => void) { refresh = callback; return 1; }, clearInterval() {},
   });
@@ -89,6 +90,7 @@ function createScreen() {
     get requests() { return requests; },
     advance: (milliseconds: number) => { now += milliseconds; },
     failAuth: () => { fail = true; },
+    failGroupApi: () => { failGroups = true; },
     unmount: () => { cleanup?.(); },
     beginLogout: () => { canUseSession = false; revision++; logoutListener?.(); },
     finishAuthentication: () => { canUseSession = true; revision++; logoutListener?.(); },
@@ -103,9 +105,27 @@ function createScreen() {
         }),
         reject: () => pending.reject(new Error('offline')),
       };
+
+
     },
   };
 }
+
+it('keeps the profile and availability control when only the group list request fails', async () => {
+  const screen = createScreen();
+  try {
+    screen.render();
+    await setImmediate();
+    screen.failGroupApi();
+    screen.refresh();
+    await setImmediate();
+    const result = screen.render();
+    assert.match(result, /"children":\["test"\]/);
+    assert.match(result, /"disabled":false/);
+    assert.match(result, /取得できませんでした/);
+    assert.doesNotMatch(result, /ホーム情報.*取得できませんでした/);
+  } finally { screen.unmount(); }
+});
 
 it('refreshes for a new authentication revision while an old profile request is pending', async () => {
   const screen = createScreen();

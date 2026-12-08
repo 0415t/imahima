@@ -22,6 +22,7 @@ export default function HomeScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [groupError, setGroupError] = useState<string | null>(null);
   const requestGeneration = useRef(0);
 
   const refresh = useCallback(async (active: () => boolean) => {
@@ -36,15 +37,19 @@ export default function HomeScreen() {
       if (ownResult.error || !ownResult.data) throw new Error('プロフィールを取得できませんでした。');
       let groupRows: GroupSummary[] = [];
       const base = apiBaseUrl();
+      let failedGroups = !base;
+      try {
       if (base) {
         const response = await fetch(`${base}/groups?limit=20`, { headers: { Authorization: `Bearer ${auth.session.access_token}` } });
         if (!response.ok) throw new Error('グループを取得できませんでした。');
         const result = await response.json() as { groups?: GroupSummary[] };
         groupRows = Array.isArray(result.groups) ? result.groups : [];
       }
+      } catch { failedGroups = true; }
       if (isCurrent()) {
         setProfile(ownResult.data as Profile);
-        setGroups(groupRows);
+        if (!failedGroups) setGroups(groupRows);
+        setGroupError(failedGroups ? 'グループを取得できませんでした。' : null);
         setError(null);
         setNow(Date.now());
       }
@@ -146,7 +151,8 @@ export default function HomeScreen() {
             <View style={styles.sectionHeader}><Text style={styles.sectionTitle}>参加中のグループ</Text><Text style={styles.count}>{groups.length}</Text></View>
             {isLoading ? <ActivityIndicator style={styles.state} color={DesignTokens.colors.primary} /> : null}
             {error ? <Pressable accessibilityRole="button" onPress={() => { setIsLoading(true); void refresh(() => true); }}><Text accessibilityRole="alert" style={styles.error}>{error}</Text></Pressable> : null}
-            {!isLoading && !error && groups.length === 0 ? <Text style={styles.empty}>参加中のグループはありません。</Text> : null}
+            {groupError ? <Pressable accessibilityRole="button" onPress={() => { setIsLoading(true); void refresh(() => true); }}><Text accessibilityRole="alert" style={styles.error}>{groupError}　再読み込み</Text></Pressable> : null}
+            {!isLoading && !error && !groupError && groups.length === 0 ? <Text style={styles.empty}>参加中のグループはありません。</Text> : null}
             {groups.map(group => <GroupCard key={group.id} title={group.name}
               subtitle={`${group.free_count}人が暇 · メンバー${group.member_count}人`}
               onPress={() => router.push({ pathname: '/groups/[id]', params: { id: group.id } } as unknown as Href)} />)}

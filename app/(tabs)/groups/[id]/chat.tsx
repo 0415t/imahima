@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { DesignTokens } from '@/constants/design-tokens';
 import { createClientMessageId, deleteChatMessage, getChatHistory, getChatUpdates, sendChatMessage } from '@/lib/chat-api';
 import { formatMessageTime, mergeMessageStates, type ChatMessage } from '@/lib/chat-state';
+import { createChatRequestState } from '@/lib/chat-request-state';
 import { getGroup, getGroupMembers } from '@/lib/groups-api';
 import { logoutFlow } from '@/lib/logout';
 import { supabase } from '@/lib/supabase';
@@ -31,14 +32,15 @@ export default function GroupChatScreen() {
   const [selectedMessage, setSelectedMessage] = useState<ChatMessage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const eventSequence = useRef('0');
-  const polling = useRef(false);
+  const polling = useRef<number | null>(null);
   const initialized = useRef(false);
-  const mounted = useRef(false);
+  const requestState = useRef(createChatRequestState(createClientMessageId));
+  const sendingGeneration = useRef<number | null>(null);
   const scroll = useRef<ScrollView>(null);
 
-  const syncEvents = useCallback(async (active: () => boolean) => {
-    if (!roomId || !initialized.current || polling.current) return;
-    polling.current = true;
+  const syncEvents = useCallback(async (active: () => boolean, generation: number) => {
+    if (!roomId || !initialized.current || polling.current === generation) return;
+    polling.current = generation;
     try {
       for (let page = 0; page < 5; page += 1) {
         const result = await getChatUpdates(roomId, eventSequence.current);
@@ -50,7 +52,7 @@ export default function GroupChatScreen() {
       if (active()) setError(null);
     } catch (reason) {
       if (active()) setError(reason instanceof Error ? reason.message : 'チャットを更新できませんでした。');
-    } finally { polling.current = false; }
+    } finally { if (polling.current === generation) polling.current = null; }
   }, [roomId]);
 
   const load = useCallback(async (active: () => boolean) => {
@@ -74,37 +76,66 @@ export default function GroupChatScreen() {
   }, [roomId]);
 
   useFocusEffect(useCallback(() => {
-    mounted.current = true;
+    const generation = requestState.current.beginGeneration();
+    const active = () => requestState.current.isCurrent(generation);
     initialized.current = false;
+    eventSequence.current = '0';
+    polling.current = null;
+    sendingGeneration.current = null;
+    setTitle('グループチャット');
+    setMemberCount(0);
+    setUserId(null);
+    setMessages([]);
+    setDraft('');
+    setSelectedMessage(null);
+    setError(null);
+    setSending(false);
+    setDeleting(false);
     setLoading(true);
-    void load(() => mounted.current);
-    const timer = setInterval(() => { void syncEvents(() => mounted.current); }, 3_000);
-    return () => { mounted.current = false; initialized.current = false; clearInterval(timer); polling.current = false; };
+    void load(active);
+    const timer = setInterval(() => { void syncEvents(active, generation); }, 3_000);
+    return () => {
+      if (requestState.current.isCurrent(generation)) requestState.current.beginGeneration();
+      initialized.current = false;
+      if (polling.current === generation) polling.current = null;
+      if (sendingGeneration.current === generation) sendingGeneration.current = null;
+      clearInterval(timer);
+    };
   }, [load, syncEvents]));
 
   async function submit() {
     const body = draft.trim();
-    if (!roomId || !body || sending || Array.from(body).length > 500) return;
+    if (!roomId || !userId || !body || sendingGeneration.current !== null || Array.from(body).length > 500) return;
+    const generation = requestState.current.currentGeneration();
+    const active = () => requestState.current.isCurrent(generation);
+    const clientMessageId = requestState.current.messageId(roomId, userId, body);
+    sendingGeneration.current = generation;
     setSending(true); setError(null);
     try {
-      await sendChatMessage(roomId, body, createClientMessageId());
+      await sendChatMessage(roomId, body, clientMessageId);
+      if (!active()) return;
+      requestState.current.clearMessageId(roomId, userId, body);
       setDraft(current => current === draft ? '' : current);
-      await syncEvents(() => mounted.current);
-      setTimeout(() => scroll.current?.scrollToEnd({ animated: true }), 0);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'メッセージを送信できませんでした。'); }
-    finally { setSending(false); }
+      await syncEvents(active, generation);
+      if (active()) setTimeout(() => { if (active()) scroll.current?.scrollToEnd({ animated: true }); }, 0);
+    } catch (reason) { if (active()) setError(reason instanceof Error ? reason.message : 'メッセージを送信できませんでした。'); }
+    finally { if (sendingGeneration.current === generation) { sendingGeneration.current = null; setSending(false); } }
   }
 
   async function confirmDelete() {
     if (!roomId || !selectedMessage || deleting) return;
+    const generation = requestState.current.currentGeneration();
+    const active = () => requestState.current.isCurrent(generation);
+    const selected = selectedMessage;
     setDeleting(true); setError(null);
     try {
-      const result = await deleteChatMessage(roomId, selectedMessage.id);
-      if (result.message && mounted.current) setMessages(current => mergeMessageStates(current, [result.message]));
-      if (mounted.current) setSelectedMessage(null);
-      await syncEvents(() => mounted.current);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'メッセージを削除できませんでした。'); }
-    finally { setDeleting(false); }
+      const result = await deleteChatMessage(roomId, selected.id);
+      if (!active()) return;
+      if (result.message) setMessages(current => mergeMessageStates(current, [result.message]));
+      setSelectedMessage(null);
+      await syncEvents(active, generation);
+    } catch (reason) { if (active()) setError(reason instanceof Error ? reason.message : 'メッセージを削除できませんでした。'); }
+    finally { if (active()) setDeleting(false); }
   }
 
   return <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
@@ -132,7 +163,7 @@ export default function GroupChatScreen() {
               <Text style={styles.time}>{formatMessageTime(message.created_at)}</Text>
             </View>;
           })}
-          {error ? <Pressable accessibilityRole="button" onPress={() => { setLoading(true); void load(() => true); }}><Text accessibilityRole="alert" style={styles.error}>{error}　再読み込み</Text></Pressable> : null}
+          {error ? <Pressable accessibilityRole="button" onPress={() => { const generation = requestState.current.currentGeneration(); setLoading(true); void load(() => requestState.current.isCurrent(generation)); }}><Text accessibilityRole="alert" style={styles.error}>{error}　再読み込み</Text></Pressable> : null}
         </ScrollView>
         <View style={[styles.composer, desktop && styles.desktopComposer]}>
           <TextInput

@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Share, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, Share, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 
 import { ScreenLayout } from '@/components/screen-layout';
 import { Button } from '@/components/ui/button';
 import { DesignTokens } from '@/constants/design-tokens';
 import { getInviteCode } from '@/lib/groups-api';
+import { shareInviteMessage } from '@/lib/invite-sharing';
 
 export default function GroupInviteScreen() {
   const router = useRouter();
@@ -13,6 +14,7 @@ export default function GroupInviteScreen() {
   const [code, setCode] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [shareStatus, setShareStatus] = useState<string | null>(null);
   useEffect(() => {
     let active = true;
     void getInviteCode(id).then(result => { if (active) setCode(result.invite_code); })
@@ -20,13 +22,25 @@ export default function GroupInviteScreen() {
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [id]);
+  async function shareCode() {
+    if (!code) return;
+    const message = `グループに参加してね！招待コード: ${code}`;
+    const result = await shareInviteMessage(message, Platform.OS === 'web' ? 'web' : 'native',
+      async value => Share.share({ message: value }),
+      async value => {
+        if (typeof navigator === 'undefined' || !navigator.clipboard) throw new Error('Clipboard unavailable');
+        await navigator.clipboard.writeText(value);
+      });
+    setShareStatus(result === 'copied' ? '招待コードをコピーしました。' : result === 'failed' ? '共有できませんでした。招待コードを選択してコピーしてください。' : null);
+  }
   return <ScreenLayout title="グループ招待" contentStyle={styles.body}>
     <Text style={styles.title}>招待コードで、{ '\n' }友達を招待しよう。</Text>
     <Text style={styles.description}>このコードを友達に共有してください。</Text>
     {loading ? <ActivityIndicator color={DesignTokens.colors.primary} /> : null}
     {code ? <View style={styles.codeCard}><Text style={styles.code}>{code}</Text><Text style={styles.caption}>招待コード</Text></View> : null}
     {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
-    <Button title="コードを共有" disabled={!code} onPress={() => { if (code) void Share.share({ message: `グループに参加してね！招待コード: ${code}` }); }} />
+    {shareStatus ? <Text accessibilityRole="alert" style={styles.error}>{shareStatus}</Text> : null}
+    <Button title="コードを共有" disabled={!code} onPress={() => void shareCode()} />
     <Button title="戻る" variant="outline" onPress={() => router.back()} />
   </ScreenLayout>;
 }

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -8,6 +8,7 @@ import { TextField } from '@/components/ui/text-field';
 import { DesignTokens } from '@/constants/design-tokens';
 import { signInUser, signUpUser } from '@/lib/auth';
 import { validateAuthForm } from '@/lib/auth-form-validation';
+import { createOperationLock } from '@/lib/operation-lock';
 
 export default function SignInScreen() {
   const router = useRouter();
@@ -18,9 +19,11 @@ export default function SignInScreen() {
   const [passwordConfirmation, setPasswordConfirmation] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const submitLock = useRef(createOperationLock());
 
   async function handleSubmit() {
-    const validationError = validateAuthForm(isSignUp ? 'sign-up' : 'sign-in', {
+    const submittingSignUp = isSignUp;
+    const validationError = validateAuthForm(submittingSignUp ? 'sign-up' : 'sign-in', {
       displayName, email, password, passwordConfirmation,
     });
     if (validationError) {
@@ -28,10 +31,11 @@ export default function SignInScreen() {
       return;
     }
 
+    if (!submitLock.current.acquire()) return;
     setIsSubmitting(true);
     setErrorMessage(null);
     try {
-      if (isSignUp) {
+      if (submittingSignUp) {
         const { user, session, error } = await signUpUser(email.trim(), password, displayName);
         if (error) setErrorMessage(error.message);
         else if (!user) setErrorMessage('アカウントを作成できませんでした。入力内容を確認してください。');
@@ -45,11 +49,13 @@ export default function SignInScreen() {
     } catch {
       setErrorMessage('通信に失敗しました。時間をおいてもう一度お試しください。');
     } finally {
+      submitLock.current.release();
       setIsSubmitting(false);
     }
   }
 
   function changeMode(next: boolean) {
+    if (submitLock.current.isLocked()) return;
     setIsSignUp(next);
     setErrorMessage(null);
   }
