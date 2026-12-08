@@ -67,7 +67,9 @@ it('drops an in-flight event response after a history reload without restoring d
     const result = await pendingEvents;
     return { sequence: result.cursor, hasMore: false, value: result.messages };
   }, (updates, isCurrent) => {
-    if (isCurrent()) messages = mergeMessageStates(messages, updates);
+    if (!isCurrent()) return false;
+    messages = mergeMessageStates(messages, updates);
+    return true;
   });
 
   const reload = state.beginHistoryRequest();
@@ -111,7 +113,9 @@ it('invalidates event responses already in flight when a delete succeeds', async
   const oldEvents = new Promise<{ sequence: string; hasMore: boolean; value: ChatMessage[] }>(resolve => { resolveEvents = resolve; });
   let messages = [message('m1', '1', 'hello')];
   const oldSync = state.runSyncRequest(generation, () => oldEvents, (updates, isCurrent) => {
-    if (isCurrent()) messages = mergeMessageStates(messages, updates);
+    if (!isCurrent()) return false;
+    messages = mergeMessageStates(messages, updates);
+    return true;
   });
 
   state.invalidateSyncRequests();
@@ -121,6 +125,45 @@ it('invalidates event responses already in flight when a delete succeeds', async
   assert.equal(await oldSync, false);
   assert.equal(state.eventSequence(), '20');
   assert.equal(messages[0].body, null);
+});
+
+it('does not advance the event cursor when the synchronous state commit rejects a page', async () => {
+  const state = createChatRequestState(() => 'unused');
+  const generation = state.beginGeneration();
+  const history = state.beginHistoryRequest();
+  state.completeHistory(history, '20');
+
+  const applied = await state.runSyncRequest(generation, async () => ({ sequence: '21', hasMore: false, value: ['event'] }), () => false);
+
+  assert.equal(applied, false);
+  assert.equal(state.eventSequence(), '20');
+});
+
+it('commits accepted events synchronously before advancing the cursor and preserves deletion over queued React snapshots', async () => {
+  const state = createChatRequestState(() => 'unused');
+  const generation = state.beginGeneration();
+  const history = state.beginHistoryRequest();
+  state.completeHistory(history, '20');
+  let messagesRef = [message('m1', '1', 'hello')];
+  const queuedSnapshots: ChatMessage[][] = [];
+
+  await state.runSyncRequest(generation, async () => ({ sequence: '21', hasMore: false, value: [message('m2', '2', 'new')] }), (updates, isCurrent) => {
+    if (!isCurrent()) return false;
+    messagesRef = mergeMessageStates(messagesRef, updates);
+    queuedSnapshots.push(messagesRef);
+    return true;
+  });
+  assert.equal(state.eventSequence(), '21');
+
+  state.invalidateSyncRequests();
+  messagesRef = mergeMessageStates(messagesRef, [message('m1', '1', null)]);
+  queuedSnapshots.push(messagesRef);
+  let rendered: ChatMessage[] = [];
+  for (const snapshot of queuedSnapshots) rendered = snapshot;
+
+  assert.equal(rendered.find(item => item.id === 'm2')?.body, 'new');
+  assert.equal(rendered.find(item => item.id === 'm1')?.body, null);
+  assert.equal(state.eventSequence(), '21');
 });
 
 it('drops an older history response after delete and keeps event polling enabled', async () => {

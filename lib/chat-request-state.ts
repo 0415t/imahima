@@ -98,16 +98,16 @@ export function createChatRequestState(createId: () => string) {
     },
     isSyncCurrent,
     isSyncEpochCurrent,
-    applySyncPage(request: ChatSyncRequest, sequence: string, apply: (isCurrent: () => boolean) => void) {
+    applySyncPage(request: ChatSyncRequest, sequence: string, apply: (isCurrent: () => boolean) => boolean) {
       if (!isSyncCurrent(request)) return false;
+      if (!apply(() => isSyncEpochCurrent(request))) return false;
       advanceEventSequence(sequence);
-      apply(() => isSyncEpochCurrent(request));
       return true;
     },
     async runSyncRequest<T>(
       expectedGeneration: number,
       fetchPage: (afterEventSeq: string) => Promise<SyncPage<T>>,
-      apply: (value: T, isCurrent: () => boolean) => void,
+      apply: (value: T, isCurrent: () => boolean) => boolean,
     ) {
       const request = this.beginSyncRequest(expectedGeneration);
       if (!request) return false;

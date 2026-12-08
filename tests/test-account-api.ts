@@ -58,3 +58,39 @@ it('rejects notification settings returned across a logout/session revision', as
   const testApi = accountApi({ nextRevisionAfterFetch: true });
   await assert.rejects(() => testApi.api.updateNotificationSetting('free_end', false), /ログイン状態/);
 });
+
+it('returns from account settings to the account page using the shared outline button', () => {
+  let backCalls = 0;
+  const react = {
+    Fragment: 'fragment',
+    createElement: (type: unknown, props: unknown, ...children: unknown[]) => ({ type, props, children }),
+    useEffect() {},
+    useState(initial: unknown) { return [initial, () => {}]; },
+  };
+  const screen = loadSource<{ default(): unknown }>('app/(tabs)/account/settings.tsx', {
+    react,
+    'expo-router': { useRouter: () => ({ back: () => { backCalls++; } }) },
+    'react-native': { ActivityIndicator: 'spinner', Modal: 'modal', StyleSheet: { create: (styles: unknown) => styles }, Text: 'text', View: 'view' },
+    '@/components/screen-layout': { ScreenLayout: 'screen-layout' },
+    '@/components/ui/button': { Button: 'common-button' },
+    '@/components/ui/switch': { Switch: 'switch' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', muted: '#6b7c76', text: '#203d36', danger: '#b84949', dangerBackground: '#fff0ee' } } },
+    '@/lib/account-api': { getAccountProfile: async () => ({ email: 'test@example.test' }), getNotificationSettings: async () => ({}), updateNotificationSetting: async () => ({}) },
+    '@/lib/logout': { logoutFlow: { signOut: async () => ({ error: null }) } },
+  }, { React: react });
+
+  function find(node: unknown): { title: string; variant?: string; onPress(): void } | undefined {
+    if (!node || typeof node !== 'object') return;
+    const value = node as { type?: unknown; props?: { title?: string; variant?: string; onPress?: () => void }; children?: unknown[] };
+    if (value.type === 'common-button' && value.props?.title === '‹ マイページに戻る' && value.props.onPress) {
+      return value.props as { title: string; variant?: string; onPress(): void };
+    }
+    return value.children?.map(find).find(Boolean);
+  }
+
+  const back = find(screen.default());
+  assert.ok(back, 'the screen should render a shared Button for the back route');
+  assert.equal(back.variant, 'outline');
+  back.onPress();
+  assert.equal(backCalls, 1);
+});

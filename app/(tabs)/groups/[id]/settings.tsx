@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { ScreenLayout } from '@/components/screen-layout';
 import { Button } from '@/components/ui/button';
@@ -17,22 +17,25 @@ export default function GroupSettingsScreen() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const screenGeneration = useRef(0);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
+    const generation = ++screenGeneration.current;
     let active = true;
-    void getGroup(id).then(group => { if (active) { setName(group.name); setIsCreator(group.is_creator); } })
+    void getGroup(id).then(group => { if (active && screenGeneration.current === generation) { setName(group.name); setIsCreator(group.is_creator); } })
       .catch(reason => { if (active) setError(reason instanceof Error ? reason.message : 'グループ設定を取得できませんでした。'); })
       .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [id]);
+    return () => { active = false; screenGeneration.current += 1; };
+  }, [id]));
 
   async function save() {
     let value: string;
     try { value = normalizeGroupName(name); } catch (reason) { setError(reason instanceof Error ? reason.message : 'グループ名を確認してください。'); return; }
+    const generation = screenGeneration.current;
     setSaving(true); setError(null);
-    try { await renameGroup(id, value); router.replace({ pathname: '/groups/[id]', params: { id, name: value } }); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : 'グループ名を変更できませんでした。'); }
-    finally { setSaving(false); }
+    try { await renameGroup(id, value); if (screenGeneration.current === generation) router.replace({ pathname: '/groups/[id]', params: { id, name: value } }); }
+    catch (reason) { if (screenGeneration.current === generation) setError(reason instanceof Error ? reason.message : 'グループ名を変更できませんでした。'); }
+    finally { if (screenGeneration.current === generation) setSaving(false); }
   }
 
   return <ScreenLayout title="グループ設定" contentStyle={styles.body}>

@@ -55,7 +55,7 @@ export default function TimerSettingsScreen() {
             <View style={styles.options}>
               {options.map(option => {
                 const selected = duration === option.minutes;
-                return <Pressable key={option.label} accessibilityRole="radio" accessibilityState={{ selected }} onPress={() => setDuration(option.minutes)} style={[styles.option, selected && styles.selectedOption]}>
+                return <Pressable key={option.label} disabled={isSaving} accessibilityRole="radio" accessibilityState={{ selected, disabled: isSaving }} onPress={() => setDuration(option.minutes)} style={[styles.option, selected && styles.selectedOption, isSaving && styles.disabledOption]}>
                   <Text style={styles.optionLabel}>{option.label}</Text><Text style={styles.radio}>{selected ? '●' : '○'}</Text>
                 </Pressable>;
               })}
@@ -79,6 +79,6 @@ const styles = StyleSheet.create({
   description: { color: DesignTokens.colors.muted, fontSize: 13, lineHeight: 20 },
   options: { padding: 8, gap: 4, borderRadius: 20, backgroundColor: DesignTokens.colors.surface, borderWidth: 1, borderColor: DesignTokens.colors.border },
   option: { minHeight: 54, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, borderRadius: 12 },
-  selectedOption: { backgroundColor: DesignTokens.colors.secondary }, optionLabel: { flex: 1, color: DesignTokens.colors.text, fontSize: 15, fontWeight: '700' },
+  selectedOption: { backgroundColor: DesignTokens.colors.secondary }, disabledOption: { opacity: 0.6 }, optionLabel: { flex: 1, color: DesignTokens.colors.text, fontSize: 15, fontWeight: '700' },
   radio: { color: DesignTokens.colors.primary, fontSize: 18 }, error: { color: DesignTokens.colors.danger, padding: 10, backgroundColor: DesignTokens.colors.dangerBackground, borderRadius: 12 },
 });

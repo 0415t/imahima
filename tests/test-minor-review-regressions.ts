@@ -1,0 +1,282 @@
+import assert from 'node:assert/strict';
+import { setImmediate } from 'node:timers/promises';
+import { it } from 'node:test';
+import { loadSource } from './helpers/load-source';
+import type { ChatMessage } from '../lib/chat-state';
+import { createChatRequestState } from '../lib/chat-request-state';
+
+function createFocusedScreen(path: string, modules: Record<string, unknown>, globals: Record<string, unknown> = {}) {
+  let cursor = 0;
+  let callbackCursor = 0;
+  const states: unknown[] = [];
+  const callbacks: { deps: unknown[]; value: unknown }[] = [];
+  let focused: (() => (() => void) | undefined) | undefined;
+  let cleanup: (() => void) | undefined;
+  const react = {
+    useState(initial: unknown) {
+      const index = cursor++;
+      if (!(index in states)) states[index] = typeof initial === 'function' ? (initial as () => unknown)() : initial;
+      return [states[index], (next: unknown) => { states[index] = typeof next === 'function' ? (next as (value: unknown) => unknown)(states[index]) : next; }];
+    },
+    useRef(initial: unknown) { const index = cursor++; return (states[index] ??= { current: initial }) as { current: unknown }; },
+    useCallback<T>(value: T, deps: unknown[]) {
+      const index = callbackCursor++;
+      const old = callbacks[index];
+      if (!old || old.deps.length !== deps.length || deps.some((dep, i) => !Object.is(dep, old.deps[i]))) callbacks[index] = { deps, value };
+      return callbacks[index].value as T;
+    },
+    createElement: (type: unknown, props: unknown, ...children: unknown[]) => ({ type, props, children }),
+  };
+  const screen = loadSource<{ default(): unknown }>(path, {
+    ...modules,
+    react,
+    'expo-router': { useRouter: () => ({ back() {}, push() {} }), useLocalSearchParams: () => ({ id: 'group-1' }), useFocusEffect(effect: () => (() => void) | undefined) {
+      if (focused !== effect) { cleanup?.(); focused = effect; cleanup = effect(); }
+    } },
+  }, { React: react, ...globals });
+  return {
+    render() { cursor = 0; callbackCursor = 0; return screen.default(); },
+    unmount() { cleanup?.(); cleanup = undefined; focused = undefined; },
+  };
+}
+
+function flatten(node: unknown): { type?: unknown; props?: Record<string, unknown>; children?: unknown[] }[] {
+  if (Array.isArray(node)) return node.flatMap(flatten);
+  if (!node || typeof node !== 'object') return [];
+  const item = node as { type?: unknown; props?: Record<string, unknown>; children?: unknown[] };
+  return [item, ...(item.children ?? []).flatMap(flatten)];
+}
+
+it('does not let an older groups-list retry overwrite the latest response', async () => {
+  const pending: ((value: { id: string; name: string; member_count: number; free_count: number }[]) => void)[] = [];
+  let calls = 0;
+  const screen = createFocusedScreen('app/(tabs)/groups/index.tsx', {
+    'react-native': { ActivityIndicator: 'spinner', Pressable: 'pressable', StyleSheet: { create: (value: unknown) => value }, Text: 'text', View: 'view' },
+    '@/components/groups/group-card': { GroupCard: 'group-card' }, '@/components/screen-layout': { ScreenLayout: 'screen-layout' },
+    '@/components/ui/button': { Button: 'button' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', surface: '#fff', text: '#203d36', muted: '#6b7c76', danger: '#b84949', dangerBackground: '#fff0ee' } } },
+    '@/lib/groups-api': { listGroups: () => {
+      calls++;
+      if (calls === 1) return Promise.reject(new Error('offline'));
+      return new Promise(resolve => pending.push(resolve));
+    } },
+  });
+  const tree = () => screen.render();
+  try {
+    tree(); await setImmediate();
+    const retry = flatten(tree()).find(node => node.type === 'pressable' && typeof node.props?.onPress === 'function');
+    assert.ok(retry);
+    (retry.props?.onPress as () => void)();
+    (retry.props?.onPress as () => void)();
+    pending[1]([{ id: 'new', name: 'Newest', member_count: 1, free_count: 0 }]);
+    await setImmediate();
+    pending[0]([{ id: 'old', name: 'Stale', member_count: 1, free_count: 0 }]);
+    await setImmediate();
+    assert.match(JSON.stringify(tree()), /Newest/);
+    assert.doesNotMatch(JSON.stringify(tree()), /Stale/);
+  } finally { screen.unmount(); }
+});
+
+it('shows an expired group member as not free while keeping unlimited availability on', async () => {
+  let now = Date.parse('2026-12-08T00:00:00Z');
+  const callbacks: (() => void)[] = [];
+  const cleared: number[] = [];
+  const FakeDate = class extends Date { static now() { return now; } };
+  const screen = createFocusedScreen('app/(tabs)/groups/[id].tsx', {
+    'react-native': { ActivityIndicator: 'spinner', Pressable: 'pressable', ScrollView: 'scroll', StyleSheet: { create: (value: unknown) => value, hairlineWidth: 1 }, Text: 'text', View: 'view' },
+    'react-native-safe-area-context': { SafeAreaView: 'safe-area' },
+    '@/components/ui/button': { Button: 'button' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', secondary: '#e3f5e9', text: '#203d36', muted: '#6b7c76', border: '#dfe7df', danger: '#b84949', dangerBackground: '#fff0ee' } } },
+    '@/lib/groups-api': {
+      getGroup: async () => ({ id: 'group-1', name: 'Group', is_creator: false }),
+      getGroupMembers: async () => ({ members: [
+        { id: 'timed', username: 'Timed', is_free: true, free_until: new Date(now + 10_000).toISOString() },
+        { id: 'unlimited', username: 'Unlimited', is_free: true, free_until: null },
+      ], evaluated_at: new Date(now).toISOString() }),
+    },
+    '@/lib/home-state': { isEffectivelyFree: (isFree: boolean | null, until: string | null, clock: number) => Boolean(isFree && (until === null || Date.parse(until) > clock)) },
+  }, { Date: FakeDate, setTimeout(callback: () => void) { callbacks.push(callback); return callbacks.length - 1; }, clearTimeout(id: number) { cleared.push(id); } });
+  try {
+    screen.render(); await setImmediate();
+    const before = JSON.stringify(screen.render());
+    assert.match(before, /いま暇/);
+    assert.equal(callbacks.length, 1, 'a focused screen with a timed member should schedule a local clock');
+    now += 10_001; callbacks[0]();
+    const after = JSON.stringify(screen.render());
+    assert.match(after, /いまは暇じゃない/);
+    assert.match(after, /Unlimited/);
+    assert.match(after, /いま暇/);
+  } finally { screen.unmount(); }
+  assert.deepEqual(cleared, [0], 'the screen clock must stop on blur');
+});
+
+it('does not schedule a group availability timer for members with unlimited or off status', async () => {
+  const callbacks: (() => void)[] = [];
+  const screen = createFocusedScreen('app/(tabs)/groups/[id].tsx', {
+    'react-native': { ActivityIndicator: 'spinner', Pressable: 'pressable', ScrollView: 'scroll', StyleSheet: { create: (value: unknown) => value, hairlineWidth: 1 }, Text: 'text', View: 'view' },
+    'react-native-safe-area-context': { SafeAreaView: 'safe-area' },
+    '@/components/ui/button': { Button: 'button' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', secondary: '#e3f5e9', text: '#203d36', muted: '#6b7c76', border: '#dfe7df', danger: '#b84949', dangerBackground: '#fff0ee' } } },
+    '@/lib/groups-api': { getGroup: async () => ({ id: 'group-1', name: 'Group', is_creator: false }), getGroupMembers: async () => ({ members: [
+      { id: 'unlimited', username: 'Unlimited', is_free: true, free_until: null },
+      { id: 'off', username: 'Off', is_free: false, free_until: null },
+    ], evaluated_at: new Date().toISOString() }) },
+    '@/lib/home-state': { isEffectivelyFree: (isFree: boolean | null, until: string | null, clock: number) => Boolean(isFree && (until === null || Date.parse(until) > clock)) },
+  }, { setTimeout(callback: () => void) { callbacks.push(callback); return callbacks.length - 1; }, clearTimeout() {} });
+  try { screen.render(); await setImmediate(); screen.render(); assert.equal(callbacks.length, 0); }
+  finally { screen.unmount(); }
+});
+
+it('keeps account availability on until its finite deadline, then updates locally and clears the timer on blur', async () => {
+  let now = Date.parse('2026-12-08T00:00:00Z');
+  const callbacks: (() => void)[] = [];
+  const cleared: number[] = [];
+  const FakeDate = class extends Date { static now() { return now; } };
+  const screen = createFocusedScreen('app/(tabs)/account.tsx', {
+    'react-native': { ActivityIndicator: 'spinner', Pressable: 'pressable', StyleSheet: { create: (value: unknown) => value }, Text: 'text', View: 'view' },
+    '@/components/screen-layout': { ScreenLayout: 'screen-layout' },
+    '@/components/ui/button': { Button: 'button' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', secondary: '#e3f5e9', text: '#203d36', muted: '#6b7c76', border: '#dfe7df', danger: '#b84949', dangerBackground: '#fff0ee' } } },
+    '@/lib/account-api': { getAccountProfile: async () => ({ profile: { id: 'self', username: 'Me', is_free: true, free_until: new Date(now + 10_000).toISOString() }, email: 'me@example.test' }) },
+    '@/lib/groups-api': { listGroups: async () => [] },
+    '@/lib/home-state': { isEffectivelyFree: (isFree: boolean | null, until: string | null, clock: number) => Boolean(isFree && (until === null || Date.parse(until) > clock)) },
+  }, { Date: FakeDate, setTimeout(callback: () => void) { callbacks.push(callback); return callbacks.length - 1; }, clearTimeout(id: number) { cleared.push(id); } });
+  try {
+    screen.render(); await setImmediate();
+    assert.match(JSON.stringify(screen.render()), /暇ON/);
+    assert.equal(callbacks.length, 1);
+    now += 10_001; callbacks[0]();
+    assert.match(JSON.stringify(screen.render()), /暇OFF/);
+  } finally { screen.unmount(); }
+  assert.deepEqual(cleared, [], 'a fired one-shot timer is already released');
+});
+
+it('does not schedule an account availability timer for unlimited time', async () => {
+  const callbacks: (() => void)[] = [];
+  const screen = createFocusedScreen('app/(tabs)/account.tsx', {
+    'react-native': { ActivityIndicator: 'spinner', Pressable: 'pressable', StyleSheet: { create: (value: unknown) => value }, Text: 'text', View: 'view' },
+    '@/components/screen-layout': { ScreenLayout: 'screen-layout' }, '@/components/ui/button': { Button: 'button' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', secondary: '#e3f5e9', text: '#203d36', muted: '#6b7c76', border: '#dfe7df', danger: '#b84949', dangerBackground: '#fff0ee' } } },
+    '@/lib/account-api': { getAccountProfile: async () => ({ profile: { id: 'self', username: 'Me', is_free: true, free_until: null }, email: 'me@example.test' }) },
+    '@/lib/groups-api': { listGroups: async () => [] },
+    '@/lib/home-state': { isEffectivelyFree: (isFree: boolean | null, until: string | null, clock: number) => Boolean(isFree && (until === null || Date.parse(until) > clock)) },
+  }, { setTimeout(callback: () => void) { callbacks.push(callback); return callbacks.length - 1; }, clearTimeout() {} });
+  try { screen.render(); await setImmediate(); screen.render(); assert.equal(callbacks.length, 0); }
+  finally { screen.unmount(); }
+});
+
+it('does not uppercase case-sensitive invite codes in the join field', () => {
+  const react = { createElement: (type: unknown, props: unknown, ...children: unknown[]) => ({ type, props, children }), useState: (initial: unknown) => [initial, () => {}], useRef: (initial: unknown) => ({ current: initial }), useCallback: <T>(callback: T) => callback };
+  const page = loadSource<{ default(): unknown }>('app/(tabs)/groups/join.tsx', {
+    react,
+    'expo-router': { useRouter: () => ({ back() {}, replace() {} }), useFocusEffect: (effect: () => () => void) => { effect(); } },
+    'react-native': { Pressable: 'pressable', StyleSheet: { create: (value: unknown) => value }, Text: 'text' },
+    '@/components/screen-layout': { ScreenLayout: 'screen-layout' }, '@/components/ui/button': { Button: 'button' },
+    '@/components/ui/text-field': { TextField: 'text-field' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { text: '#203d36', muted: '#6b7c76', danger: '#b84949', dangerBackground: '#fff0ee' } } },
+    '@/lib/groups-api': { joinGroup: async () => ({ group: { id: 'id', name: 'name' } }) },
+    '@/lib/group-form-validation': { normalizeInviteCode: (value: string) => value },
+  }, { React: react });
+  const nodes = flatten(page.default());
+  const field = nodes.find(node => node.type === 'text-field');
+  assert.equal(field?.props?.autoCapitalize, 'none');
+});
+
+it('keeps a newer chat history loading when an older request settles, then clears loading when delete invalidates history', async () => {
+  let cursor = 0;
+  let callbackCursor = 0;
+  const states: unknown[] = [];
+  const refs: { current: unknown }[] = [];
+  const callbacks: { deps: unknown[]; value: unknown }[] = [];
+  let focused: (() => (() => void) | undefined) | undefined;
+  let cleanup: (() => void) | undefined;
+  let interval: (() => void) | undefined;
+  let historyRequests = 0;
+  let resolveSecond!: (value: { sync_event_seq: string; messages: ChatMessage[] }) => void;
+  let resolveThird!: (value: { sync_event_seq: string; messages: ChatMessage[] }) => void;
+  let syncCalls = 0;
+  const original: ChatMessage = { id: 'mine', room_id: 'group-1', room_seq: '1', last_event_seq: '1', sender: { id: 'self', username: 'Me' }, body: 'hello', created_at: '2026-12-08T00:00:00Z', deleted_at: null };
+  const deleted: ChatMessage = { ...original, body: null, deleted_at: '2026-12-08T00:01:00Z' };
+  const react = {
+    useState(initial: unknown) {
+      const index = cursor++;
+      if (!(index in states)) states[index] = initial;
+      return [states[index], (next: unknown) => { states[index] = typeof next === 'function' ? (next as (value: unknown) => unknown)(states[index]) : next; }];
+    },
+    useRef(initial: unknown) { const index = cursor++; return (refs[index] ??= { current: initial }) as { current: unknown }; },
+    useCallback<T>(value: T, deps: unknown[]) {
+      const index = callbackCursor++;
+      const old = callbacks[index];
+      if (!old || old.deps.length !== deps.length || deps.some((dep, i) => !Object.is(dep, old.deps[i]))) callbacks[index] = { deps, value };
+      return callbacks[index].value as T;
+    },
+    createElement: (type: unknown, props: unknown, ...children: unknown[]) => ({ type, props, children }),
+  };
+  const module = loadSource<{ default(): unknown }>('app/(tabs)/groups/[id]/chat.tsx', {
+    react,
+    'expo-router': { useRouter: () => ({ back() {} }), useLocalSearchParams: () => ({ id: 'group-1' }), useWindowDimensions: () => ({ width: 400 }), useFocusEffect(effect: () => (() => void) | undefined) {
+      if (focused !== effect) { cleanup?.(); focused = effect; cleanup = effect(); }
+    } },
+    'react-native': { ActivityIndicator: 'spinner', KeyboardAvoidingView: 'keyboard', Modal: 'modal', Platform: { OS: 'web' }, Pressable: 'button', ScrollView: 'scroll', StyleSheet: { create: (value: unknown) => value }, Text: 'text', TextInput: 'input', useWindowDimensions: () => ({ width: 400 }), View: 'view' },
+    'react-native-safe-area-context': { SafeAreaView: 'safe-area' },
+    '@/components/ui/button': { Button: 'button' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', secondary: '#e3f5e9', text: '#203d36', muted: '#6b7c76', border: '#dfe7df', surface: '#fff', danger: '#b84949', dangerBackground: '#fff0ee' } } },
+    '@/lib/chat-api': {
+      createClientMessageId: () => 'client-id', deleteChatMessage: async () => ({ message: deleted }),
+      getChatHistory: async () => {
+        historyRequests++;
+        if (historyRequests === 1) return { sync_event_seq: '10', messages: [original] };
+        if (historyRequests === 2) return await new Promise(resolve => { resolveSecond = resolve; });
+        return await new Promise(resolve => { resolveThird = resolve; });
+      },
+      getChatUpdates: async () => {
+        syncCalls++;
+        if (syncCalls === 1) throw new Error('temporary sync failure');
+        return { next_after_event_seq: '11', has_more: false, messages: [] };
+      }, sendChatMessage: async () => {},
+    },
+    '@/lib/chat-state': { formatMessageTime: () => '12:00', mergeMessageStates: (current: ChatMessage[], updates: ChatMessage[]) => {
+      const byId = new Map(current.map(item => [item.id, item])); updates.forEach(item => byId.set(item.id, item)); return [...byId.values()];
+    } },
+    '@/lib/chat-request-state': { createChatRequestState },
+    '@/lib/groups-api': { getGroup: async () => ({ id: 'group-1', name: 'Group', is_creator: false }), getGroupMembers: async () => ({ members: [] }) },
+    '@/lib/logout': { logoutFlow: { canUseSession: async () => true } },
+    '@/lib/supabase': { supabase: { auth: { getSession: async () => ({ data: { session: { user: { id: 'self' } } }, error: null }) } } },
+  }, { React: react, setInterval(callback: () => void) { interval = callback; return 1; }, clearInterval() {}, setTimeout() { return 1; }, clearTimeout() {} });
+
+  const renderTree = () => { cursor = 0; callbackCursor = 0; return module.default(); };
+  const render = () => JSON.stringify(renderTree());
+  const find = (tree: unknown, predicate: (node: { type?: unknown; props?: Record<string, unknown>; children?: unknown[] }) => boolean): { type?: unknown; props?: Record<string, unknown>; children?: unknown[] } | undefined => {
+    if (Array.isArray(tree)) return tree.map(child => find(child, predicate)).find(Boolean);
+    if (!tree || typeof tree !== 'object') return;
+    const node = tree as { type?: unknown; props?: Record<string, unknown>; children?: unknown[] };
+    if (predicate(node)) return node;
+    return node.children?.map(child => find(child, predicate)).find(Boolean);
+  };
+  try {
+    render(); await setImmediate(); await setImmediate();
+    interval?.(); await setImmediate();
+    let tree = renderTree();
+    const retry = find(tree, node => node.type === 'button' && Boolean(node.props?.onPress) && JSON.stringify(node.children).includes('再読み込み'));
+    assert.ok(retry);
+    (retry.props?.onPress as () => void)();
+    (retry.props?.onPress as () => void)();
+    for (let i = 0; i < 6; i++) await setImmediate();
+    assert.equal(historyRequests, 3);
+    resolveSecond({ sync_event_seq: '10', messages: [original] });
+    await setImmediate();
+    assert.match(render(), /spinner/, 'an older request must not clear the newer request loading state');
+
+    tree = renderTree();
+    const openDelete = find(tree, node => node.type === 'button' && node.props?.accessibilityLabel === 'メッセージを削除');
+    assert.ok(openDelete, JSON.stringify(tree).slice(0, 1800));
+    (openDelete.props?.onPress as () => void)();
+    tree = renderTree();
+    const confirm = find(tree, node => node.type === 'button' && node.props?.title === '削除する');
+    assert.ok(confirm);
+    (confirm.props?.onPress as () => void)();
+    await setImmediate(); await setImmediate();
+    assert.doesNotMatch(render(), /spinner/, 'delete invalidation must leave no orphaned history spinner');
+  } finally { cleanup?.(); }
+  resolveThird({ sync_event_seq: '10', messages: [original] });
+});

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Modal, StyleSheet, Text, View } from 'react-native';
+import { useRouter } from 'expo-router';
 
 import { ScreenLayout } from '@/components/screen-layout';
 import { Button } from '@/components/ui/button';
@@ -15,6 +16,7 @@ const options: { key: keyof NotificationSettings; label: string }[] = [
 ];
 
 export default function AccountSettingsScreen() {
+  const router = useRouter();
   const [email, setEmail] = useState('');
   const [settings, setSettings] = useState<NotificationSettings | null>(null);
   const [loading, setLoading] = useState(true);
@@ -49,6 +51,7 @@ export default function AccountSettingsScreen() {
 
   return <>
     <ScreenLayout title="設定" contentStyle={styles.body}>
+      <Button title="‹ マイページに戻る" variant="outline" onPress={() => router.back()} style={styles.backButton} />
       <Text style={styles.section}>アカウント</Text>
       <View style={styles.accountCard}><Text style={styles.label}>メールアドレス</Text><Text numberOfLines={2} style={styles.email}>{email || '読み込み中'}</Text></View>
       <Text style={styles.section}>通知</Text>
@@ -80,7 +83,7 @@ export default function AccountSettingsScreen() {
 }
 
 const styles = StyleSheet.create({
-  body: { gap: 16, backgroundColor: '#f7f9f6' }, section: { color: DesignTokens.colors.muted, fontSize: 12, fontWeight: '700', marginTop: 4 },
+  body: { gap: 16, backgroundColor: '#f7f9f6' }, backButton: { alignSelf: 'flex-start', minHeight: 40, paddingHorizontal: 12 }, section: { color: DesignTokens.colors.muted, fontSize: 12, fontWeight: '700', marginTop: 4 },
   accountCard: { backgroundColor: '#fff', borderRadius: 16, padding: 18, gap: 8 }, label: { color: DesignTokens.colors.muted, fontSize: 12 }, email: { color: DesignTokens.colors.text, fontSize: 15, fontWeight: '700' },
   notifications: { backgroundColor: '#fff', borderRadius: 18, padding: 18, gap: 22 }, row: { minHeight: 28, flexDirection: 'row', alignItems: 'center', gap: 10 }, rowLabel: { flex: 1, color: DesignTokens.colors.text, fontSize: 14, fontWeight: '700' },
   version: { color: DesignTokens.colors.muted, fontSize: 11, textAlign: 'center' }, error: { color: DesignTokens.colors.danger, backgroundColor: DesignTokens.colors.dangerBackground, borderRadius: 12, padding: 12 },

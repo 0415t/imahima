@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
 import { it } from 'node:test';
 import { loadSource } from './helpers/load-source';
+import { formatRemaining, isEffectivelyFree } from '../lib/home-state';
 
 function createScreen() {
   let now = Date.parse('2026-11-17T12:00:00Z');
@@ -13,26 +14,42 @@ function createScreen() {
   let revision = 0;
   let refresh!: () => void;
   let requests = 0;
+  let availabilityWrites = 0;
+  let availabilityNotifications = 0;
   let canUseSession = true;
   let appStateListener: ((state: string) => void) | undefined;
   let logoutListener: (() => void) | undefined;
   let cleanup: (() => void) | undefined;
   let focusedEffect: (() => () => void) | undefined;
+  const rawAvailabilityEvents = loadSource<{
+    subscribeAvailabilityChanged(listener: () => void): () => void;
+    notifyAvailabilityChanged(): void;
+  }>('lib/availability-events.ts', {});
+  const availabilityEvents = {
+    subscribeAvailabilityChanged: rawAvailabilityEvents.subscribeAvailabilityChanged,
+    notifyAvailabilityChanged() { availabilityNotifications++; rawAvailabilityEvents.notifyAvailabilityChanged(); },
+  };
   let callbackCursor = 0;
   const callbacks: { deps: unknown[]; value: () => () => void }[] = [];
   const refs: { current: unknown }[] = [];
   const states: unknown[] = [];
-  const user = { id: 'self', username: 'test', is_free: true, free_until: new Date(now + 60_000).toISOString() };
+  let user: { id: string; username: string; is_free: boolean; free_until: string | null } = {
+    id: 'self', username: 'test', is_free: true, free_until: new Date(now + 60_000).toISOString(),
+  };
   type ProfileResult = { user: typeof user; error?: Error };
   let profileResult: Promise<ProfileResult> = Promise.resolve({ user });
+  let deferredGroups: Promise<unknown> | undefined;
+  let resolveGroups: ((value: unknown) => void) | undefined;
+  let groupRequests = 0;
   const react = {
     useState(initial: unknown) {
       const index = cursor++;
       if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial;
       return [states[index], (value: unknown) => {
         writes += 1;
-        if (!Object.is(states[index], value)) dirty = true;
-        states[index] = value;
+        const next = typeof value === 'function' ? (value as (current: unknown) => unknown)(states[index]) : value;
+        if (!Object.is(states[index], next)) dirty = true;
+        states[index] = next;
       }];
     },
     useCallback(next: () => () => void, deps: unknown[]) {
@@ -59,11 +76,9 @@ function createScreen() {
     '@/components/ui/button': { Button: 'button' },
     '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', surface: '#fff', text: '#203d36', muted: '#6b7c76', border: '#dfe7df', secondary: '#e3f5e9', danger: '#b84949', dangerBackground: '#fff0ee' } } },
     '@/lib/api-url': { apiBaseUrl: () => 'http://localhost:3000/api' },
-    '@/lib/home-state': {
-      isEffectivelyFree: (isFree: boolean | null, freeUntil: string | null, clock: number) => Boolean(isFree && (freeUntil === null || Date.parse(freeUntil) > clock)),
-      formatRemaining: (freeUntil: string | null, clock: number) => !freeUntil ? '設定なし' : Date.parse(freeUntil) <= clock ? '終了しました' : `${Math.ceil((Date.parse(freeUntil) - clock) / 60_000)}分`,
-    },
+    '@/lib/home-state': { isEffectivelyFree, formatRemaining },
     '@/lib/logout': { logoutFlow: { subscribe(listener: () => void) { logoutListener = listener; return () => { logoutListener = undefined; }; }, revision: () => revision, canUseSession: async () => canUseSession } },
+    '@/lib/availability-events': availabilityEvents,
     '@/lib/supabase': { hasSupabaseConfig: true, supabase: {
       auth: { async getSession() {
         requests += 1;
@@ -77,7 +92,18 @@ function createScreen() {
     } },
   }, {
     React: react,
-    fetch: async () => ({ ok: !failGroups, status: failGroups ? 503 : 200, json: async () => ({ groups: [] }) }),
+    fetch: async (url: string, init?: { method?: string; body?: string }) => {
+      if (init?.method === 'PUT') {
+        availabilityWrites++;
+        const body = JSON.parse(init.body ?? '{}') as { is_free: boolean };
+        user = { ...user, is_free: body.is_free, free_until: body.is_free ? user.free_until : null };
+        profileResult = Promise.resolve({ user });
+        return { ok: true, status: 200, json: async () => ({ is_free: user.is_free, free_until: user.free_until }) };
+      }
+      groupRequests += 1;
+      const result = deferredGroups ? await deferredGroups : { groups: [] };
+      return { ok: !failGroups, status: failGroups ? 503 : 200, json: async () => result };
+    },
     Date: class extends Date { static now() { return now; } },
     setInterval(callback: () => void) { refresh = callback; return 1; }, clearInterval() {},
   });
@@ -88,9 +114,32 @@ function createScreen() {
     tick: () => refresh(),
     changed: () => appStateListener?.('active'),
     get requests() { return requests; },
+    get groupRequests() { return groupRequests; },
+    get availabilityWrites() { return availabilityWrites; },
+    get availabilityNotifications() { return availabilityNotifications; },
     advance: (milliseconds: number) => { now += milliseconds; },
     failAuth: () => { fail = true; },
     failGroupApi: () => { failGroups = true; },
+    deferNextGroups() {
+      deferredGroups = new Promise(resolve => { resolveGroups = resolve; });
+      return { resolve: (value: unknown = { groups: [] }) => { resolveGroups?.(value); deferredGroups = undefined; } };
+    },
+    toggleAvailability() {
+      function find(node: unknown): { onPress(): void } | undefined {
+        if (!node || typeof node !== 'object') return;
+        const item = node as { type?: unknown; props?: { accessibilityRole?: string; disabled?: boolean; onPress?: () => void }; children?: unknown[] };
+        if (item.type === 'button' && item.props?.accessibilityRole === 'button' && !item.props.disabled && item.props.onPress) return item.props as { onPress(): void };
+        return item.children?.map(find).find(Boolean);
+      }
+      const button = find((() => { cursor = 0; callbackCursor = 0; return screen.default(); })());
+      assert.ok(button, 'availability button should be enabled after profile loads');
+      button.onPress();
+    },
+    setAvailability: (values: { username?: string; is_free?: boolean; free_until?: string | null }) => {
+      user = { ...user, ...values };
+      profileResult = Promise.resolve({ user });
+    },
+    notifyAvailabilityChanged: () => availabilityEvents.notifyAvailabilityChanged(),
     unmount: () => { cleanup?.(); },
     beginLogout: () => { canUseSession = false; revision++; logoutListener?.(); },
     finishAuthentication: () => { canUseSession = true; revision++; logoutListener?.(); },
@@ -100,9 +149,12 @@ function createScreen() {
       const pending = Promise.withResolvers<ProfileResult>();
       profileResult = pending.promise;
       return {
-        resolve: (options: { username?: string; error?: Error } = {}) => pending.resolve({
-          user: { ...user, username: options.username ?? user.username }, error: options.error,
-        }),
+        resolve: (options: { username?: string; is_free?: boolean; free_until?: string | null; error?: Error } = {}) => {
+          pending.resolve({ user: { ...user, username: options.username ?? user.username,
+            ...(options.is_free === undefined ? {} : { is_free: options.is_free }),
+            ...(options.free_until === undefined ? {} : { free_until: options.free_until }) }, error: options.error });
+          profileResult = Promise.resolve({ user });
+        },
         reject: () => pending.reject(new Error('offline')),
       };
 
@@ -124,6 +176,96 @@ it('keeps the profile and availability control when only the group list request 
     assert.match(result, /"disabled":false/);
     assert.match(result, /取得できませんでした/);
     assert.doesNotMatch(result, /ホーム情報.*取得できませんでした/);
+  } finally { screen.unmount(); }
+});
+
+it('keeps profile controls usable while the independent group list is still loading', async () => {
+  const screen = createScreen();
+  const deferred = screen.deferNextGroups();
+  try {
+    screen.render();
+    await setImmediate();
+    const rendered = screen.render();
+    assert.match(rendered, /"children":\["test"\]/);
+    assert.match(rendered, /"disabled":false/);
+    assert.equal(screen.groupRequests, 1);
+    deferred.resolve();
+  } finally { screen.unmount(); }
+});
+
+it('refreshes group counts after availability is turned off', async () => {
+  const screen = createScreen();
+  try {
+    screen.render(); await setImmediate();
+    const before = screen.groupRequests;
+    screen.toggleAvailability();
+    for (let i = 0; i < 6; i++) await setImmediate();
+    assert.equal(screen.availabilityWrites, 1, 'the toggle should submit one availability update');
+    assert.equal(screen.availabilityNotifications, 1, 'a successful update should publish one change event');
+    assert.ok(screen.groupRequests > before, `a successful availability change should refresh group free counts (${before} -> ${screen.groupRequests})`);
+    const rendered = screen.render();
+    assert.match(rendered, /\u3044\u307e\u3072\u307e\u3092ON/);
+  } finally { screen.unmount(); }
+});
+
+it('does not restore an older profile availability after a newer successful toggle', async () => {
+  const screen = createScreen();
+  try {
+    screen.render(); await setImmediate();
+    const stale = screen.deferProfiles();
+    screen.notifyAvailabilityChanged(); await setImmediate();
+    screen.toggleAvailability();
+    for (let i = 0; i < 6; i++) await setImmediate();
+    stale.resolve({ is_free: true, free_until: new Date(Date.parse('2026-11-17T12:00:00Z') + 60_000).toISOString() });
+    await setImmediate(); await setImmediate();
+    assert.doesNotMatch(screen.render(), /\u3044\u307e\u6687\u3092OFF/);
+    assert.match(screen.render(), /\u3044\u307e\u3072\u307e\u3092ON/);
+  } finally { screen.unmount(); }
+});
+
+it('refreshes the home timer after an availability event and unsubscribes when focus ends', async () => {
+  const screen = createScreen();
+  try {
+    screen.render();
+    await setImmediate();
+    screen.render();
+    const requestsBeforeChange = screen.requests;
+    screen.setAvailability({ free_until: new Date(Date.parse('2026-11-17T12:00:00Z') + 30 * 60_000).toISOString() });
+    screen.notifyAvailabilityChanged();
+    await setImmediate();
+
+    const updated = screen.render();
+    assert.equal(screen.requests, requestsBeforeChange + 1, 'one event should cause only one refresh');
+    assert.match(updated, /30分/);
+    assert.match(updated, /いま暇をOFF/);
+
+    screen.unmount();
+    screen.notifyAvailabilityChanged();
+    await setImmediate();
+    assert.equal(screen.requests, requestsBeforeChange + 1, 'a blurred screen must not keep listening');
+  } finally { screen.unmount(); }
+});
+
+it('does not let an older availability refresh overwrite the latest extension state', async () => {
+  const screen = createScreen();
+  try {
+    screen.render();
+    await setImmediate();
+    const older = screen.deferProfiles();
+    screen.notifyAvailabilityChanged();
+    await setImmediate();
+
+    const newer = screen.deferProfiles();
+    screen.notifyAvailabilityChanged();
+    await setImmediate();
+    newer.resolve({ username: 'latest extension' });
+    await setImmediate();
+    assert.match(screen.render(), /latest extension/);
+
+    older.resolve({ username: 'stale extension' });
+    await setImmediate();
+    assert.match(screen.render(), /latest extension/);
+    assert.doesNotMatch(screen.render(), /stale extension/);
   } finally { screen.unmount(); }
 });
 
@@ -180,7 +322,7 @@ it('clears cached profile data after refresh failures', async () => {
     await setImmediate();
     assert.equal(screen.dirty, true, 'a failed refresh must still schedule a render');
     const expired = screen.render();
-    assert.doesNotMatch(expired, /いま暇をOFF|\"greeting\":\"test\"/);
+    assert.doesNotMatch(expired, /いま暇をOFF|\"children\":\[\"test\"\]/);
     assert.match(expired, /ホーム情報を取得できませんでした/);
   } finally { screen.unmount(); }
 });
@@ -201,7 +343,7 @@ for (const outcome of ['success', 'failure'] as const) {
       await setImmediate();
       const completed = screen.render();
       if (outcome === 'failure') {
-        assert.doesNotMatch(completed, /いま暇をOFF|\"greeting\":\"test\"/);
+        assert.doesNotMatch(completed, /いま暇をOFF|\"children\":\[\"test\"\]/);
         assert.match(completed, /ホーム情報を取得できませんでした/);
       } else {
         assert.match(completed, /いまひまをON/);

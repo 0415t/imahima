@@ -28,6 +28,7 @@ const files = [
   'tests/test-member-free-notifications.ts',
   'tests/test-member-free-review.mjs',
   'tests/test-member-free-transport.ts',
+  'tests/test-minor-review-regressions.ts',
   'tests/test-migration-ledger.mjs',
   'tests/test-incremental-migrations.mjs',
   'tests/test-notification-runtime.ts',

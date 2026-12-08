@@ -43,7 +43,7 @@ export default function EditProfileScreen() {
     {loading ? <ActivityIndicator color={DesignTokens.colors.primary} /> : <>
       <Text style={styles.label}>表示名</Text>
       <TextField value={name} onChangeText={setName} maxLength={60} placeholder="表示名を入力" returnKeyType="done" onSubmitEditing={() => void save()} />
-      <Text style={styles.hint}>1〜30文字。グループ内で表示される名前です（絵文字は1文字として数えます）。</Text>
+      <Text style={styles.hint}>1〜30文字（Unicodeコードポイント数）で入力してください。絵文字の組み合わせは複数文字として数える場合があります。</Text>
     </>}
     {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
     <Button title="変更を保存" loading={saving} disabled={saving || loading} onPress={() => void save()} />

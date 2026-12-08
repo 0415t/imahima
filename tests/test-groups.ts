@@ -128,6 +128,16 @@ describe('Group API authorization and contracts', () => {
     assert.deepEqual(await response.json(), { id: roomId, name: 'Friends', is_creator: true });
     assert.equal(response.headers.get('cache-control'), 'no-store');
   });
+  it('normalizes uppercase group UUIDs before membership and metadata checks', async () => {
+    const uppercase = roomId.toUpperCase();
+    let membershipRoom = '';
+    deps.isMember = async (_user, room) => { membershipRoom = room; return true; };
+    deps.getDetails = async (_user, room) => ({ id: room, name: 'Friends', isCreator: true });
+    const response = await request(`/${uppercase}`);
+    assert.equal(response.status, 200);
+    assert.equal(membershipRoom, roomId);
+    assert.deepEqual(await response.json(), { id: roomId, name: 'Friends', is_creator: true });
+  });
   it('propagates transactional rename authorization from the transactional RPC', async () => {
     deps.execute = async () => ({ status: 403, data: { error: 'Creator access required' } });
     assert.equal((await request(`/${roomId}`, 'PATCH', { name: 'New name' })).status, 403);

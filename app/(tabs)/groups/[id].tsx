@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '@/components/ui/button';
 import { DesignTokens } from '@/constants/design-tokens';
 import { getGroup, getGroupMembers, type GroupDetails, type GroupMember } from '@/lib/groups-api';
+import { isEffectivelyFree } from '@/lib/home-state';
 
 export default function GroupDetailScreen() {
   const router = useRouter();
@@ -15,20 +16,41 @@ export default function GroupDetailScreen() {
   const [members, setMembers] = useState<GroupMember[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const expiryTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const requestGeneration = useRef(0);
+  const focused = useRef(false);
+
+  const clearExpiryTimers = useCallback(() => {
+    expiryTimers.current.forEach(clearTimeout);
+    expiryTimers.current = [];
+  }, []);
 
   const load = useCallback(async (active: () => boolean) => {
+    const requestId = ++requestGeneration.current;
+    const current = () => active() && requestGeneration.current === requestId;
     if (!id) { setError('グループが見つかりません。'); setLoading(false); return; }
     try {
       const [details, result] = await Promise.all([getGroup(id), getGroupMembers(id)]);
-      if (active()) { setGroup(details); setMembers(result.members); setError(null); }
-    } catch (reason) { if (active()) setError(reason instanceof Error ? reason.message : 'グループを取得できませんでした。'); }
-    finally { if (active()) setLoading(false); }
-  }, [id]);
+      if (current()) {
+        clearExpiryTimers();
+        setGroup(details); setMembers(result.members); setNow(Date.now()); setError(null);
+        const clock = Date.now();
+        for (const member of result.members) {
+          const deadline = member.free_until ? Date.parse(member.free_until) : NaN;
+          if (member.is_free && Number.isFinite(deadline) && deadline > clock) {
+            expiryTimers.current.push(setTimeout(() => setNow(Date.now()), deadline - clock));
+          }
+        }
+      }
+    } catch (reason) { if (current()) setError(reason instanceof Error ? reason.message : 'グループを取得できませんでした。'); }
+    finally { if (current()) setLoading(false); }
+  }, [clearExpiryTimers, id]);
 
   useFocusEffect(useCallback(() => {
-    let mounted = true; setLoading(true); void load(() => mounted);
-    return () => { mounted = false; };
-  }, [load]));
+    let mounted = true; focused.current = true; setLoading(true); void load(() => mounted);
+    return () => { mounted = false; focused.current = false; requestGeneration.current += 1; clearExpiryTimers(); };
+  }, [clearExpiryTimers, load]));
 
   return <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
     <ScrollView contentContainerStyle={styles.scroll}>
@@ -36,9 +58,12 @@ export default function GroupDetailScreen() {
         <View style={styles.header}><Pressable accessibilityRole="button" accessibilityLabel="グループ一覧に戻る" onPress={() => router.back()}><Text style={styles.back}>‹</Text></Pressable><Text numberOfLines={1} style={styles.headerTitle}>{group?.name ?? params.name ?? 'グループ詳細'}</Text><Pressable accessibilityRole="button" accessibilityLabel="グループ設定" onPress={() => router.push({ pathname: '/groups/[id]/settings', params: { id } })}><Text style={styles.more}>•••</Text></Pressable></View>
         <Text style={styles.title}>メンバー</Text>
         {loading ? <ActivityIndicator color={DesignTokens.colors.primary} style={styles.state} /> : null}
-        {error ? <Pressable onPress={() => { setLoading(true); void load(() => true); }}><Text accessibilityRole="alert" style={styles.error}>{error}　再読み込み</Text></Pressable> : null}
+        {error ? <Pressable onPress={() => { setLoading(true); void load(() => focused.current); }}><Text accessibilityRole="alert" style={styles.error}>{error}　再読み込み</Text></Pressable> : null}
         {!loading && !error && members.length === 0 ? <Text style={styles.empty}>メンバーはいません。</Text> : null}
-        {members.map(member => <View key={member.id} style={styles.member}><View style={styles.avatar}><Text style={styles.avatarText}>{member.username.slice(0, 1)}</Text></View><View style={styles.memberBody}><Text style={styles.name}>{member.username}</Text><Text style={styles.status}>{member.is_free ? 'いま暇' : 'いまは暇じゃない'}</Text></View><View style={[styles.dot, member.is_free ? styles.dotOn : undefined]} /></View>)}
+        {members.map(member => {
+          const isFree = isEffectivelyFree(member.is_free, member.free_until, now);
+          return <View key={member.id} style={styles.member}><View style={styles.avatar}><Text style={styles.avatarText}>{member.username.slice(0, 1)}</Text></View><View style={styles.memberBody}><Text style={styles.name}>{member.username}</Text><Text style={styles.status}>{isFree ? 'いま暇' : 'いまは暇じゃない'}</Text></View><View style={[styles.dot, isFree ? styles.dotOn : undefined]} /></View>;
+        })}
         <View style={styles.actions}>
           <Button title="グループチャット" onPress={() => router.push({ pathname: '/groups/[id]/chat', params: { id } } as unknown as Href)} />
           <Button title="招待コードを見る" variant="outline" onPress={() => router.push({ pathname: '/groups/[id]/invite', params: { id } })} />

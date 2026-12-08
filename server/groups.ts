@@ -37,7 +37,8 @@ export function groupRouter(deps: GroupDependencies) {
 
   router.get('/:id', async (req, res) => {
     res.set('Cache-Control', 'no-store');
-    const roomId = req.params.id;
+    const requestedRoomId = req.params.id;
+    const roomId = typeof requestedRoomId === 'string' ? requestedRoomId.toLowerCase() : requestedRoomId;
     if (typeof roomId !== 'string' || !uuid.test(roomId)) { res.status(400).json({ error: 'Invalid group ID' }); return; }
     try {
       const userId = res.locals.userId as string;

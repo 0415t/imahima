@@ -31,9 +31,12 @@ export default function GroupChatScreen() {
   const [deleting, setDeleting] = useState(false);
   const [selectedMessage, setSelectedMessage] = useState<ChatMessage | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const messagesRef = useRef<ChatMessage[]>([]);
   const requestState = useRef(createChatRequestState(createClientMessageId));
   const sendingGeneration = useRef<number | null>(null);
   const scroll = useRef<ScrollView>(null);
+  const nearBottom = useRef(true);
+  const initialScrollPending = useRef(true);
 
   const syncEvents = useCallback(async (generation: number) => {
     if (!roomId) return;
@@ -45,7 +48,12 @@ export default function GroupChatScreen() {
           return { sequence: result.next_after_event_seq, hasMore: result.has_more, value: result };
         },
         (result, isCurrent) => {
-          if (result.messages.length) setMessages(current => isCurrent() ? mergeMessageStates(current, result.messages) : current);
+          if (!isCurrent()) return false;
+          if (result.messages.length) {
+            messagesRef.current = mergeMessageStates(messagesRef.current, result.messages);
+            setMessages(messagesRef.current);
+          }
+          return true;
         },
       );
       if (completed) setError(null);
@@ -67,7 +75,9 @@ export default function GroupChatScreen() {
       }, ({ history, members, group, userId }, isCurrent) => {
         if (!active() || !isCurrent()) return;
         setUserId(userId);
-        setMessages(current => isCurrent() ? mergeMessageStates([], history.messages) : current);
+        initialScrollPending.current = true;
+        messagesRef.current = mergeMessageStates([], history.messages);
+        setMessages(messagesRef.current);
         setMemberCount(members.members.length);
         setTitle(group.name);
       });
@@ -86,6 +96,7 @@ export default function GroupChatScreen() {
     setTitle('グループチャット');
     setMemberCount(0);
     setUserId(null);
+    messagesRef.current = [];
     setMessages([]);
     setDraft('');
     setSelectedMessage(null);
@@ -93,6 +104,8 @@ export default function GroupChatScreen() {
     setSending(false);
     setDeleting(false);
     setLoading(true);
+    nearBottom.current = true;
+    initialScrollPending.current = true;
     void load(active);
     const timer = setInterval(() => { void syncEvents(generation); }, 3_000);
     return () => {
@@ -132,7 +145,11 @@ export default function GroupChatScreen() {
       if (!active()) return;
       requestState.current.invalidateHistoryRequests();
       requestState.current.invalidateSyncRequests();
-      if (result.message) setMessages(current => mergeMessageStates(current, [result.message]));
+      setLoading(false);
+      if (result.message) {
+        messagesRef.current = mergeMessageStates(messagesRef.current, [result.message]);
+        setMessages(messagesRef.current);
+      }
       setSelectedMessage(null);
       await syncEvents(generation);
     } catch (reason) { if (active()) setError(reason instanceof Error ? reason.message : 'メッセージを削除できませんでした。'); }
@@ -147,8 +164,18 @@ export default function GroupChatScreen() {
           <Text numberOfLines={1} style={styles.headerTitle}>{title}</Text>
           <Text style={styles.count}>{memberCount}人</Text>
         </View>
-        <ScrollView ref={scroll} style={styles.messages} contentContainerStyle={[styles.messageList, desktop && styles.desktopMessageList]} onContentSizeChange={() => scroll.current?.scrollToEnd({ animated: false })}>
-          <Text style={styles.day}>今日</Text>
+        <ScrollView ref={scroll} style={styles.messages} contentContainerStyle={[styles.messageList, desktop && styles.desktopMessageList]}
+          onScroll={event => {
+            const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+            nearBottom.current = contentSize.height - contentOffset.y - layoutMeasurement.height <= 80;
+          }}
+          scrollEventThrottle={100}
+          onContentSizeChange={() => {
+            if (initialScrollPending.current || nearBottom.current) {
+              scroll.current?.scrollToEnd({ animated: false });
+              initialScrollPending.current = false;
+            }
+          }}>
           {loading ? <ActivityIndicator color={DesignTokens.colors.primary} style={styles.loading} /> : null}
           {!loading && !error && messages.length === 0 ? <Text style={styles.empty}>まだメッセージはありません。</Text> : null}
           {messages.map(message => {

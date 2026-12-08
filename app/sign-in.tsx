@@ -124,7 +124,7 @@ function Field({ label, style, ...props }: FieldProps) {
   return (
     <View style={styles.field}>
       <Text style={styles.label}>{label}</Text>
-      <TextField style={style} {...props} />
+      <TextField style={style} accessibilityLabel={label} {...props} />
     </View>
   );
 }

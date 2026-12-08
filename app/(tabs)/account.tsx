@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter, type Href } from 'expo-router';
 
@@ -17,26 +17,40 @@ export default function AccountTab() {
   const [now, setNow] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const availabilityTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const requestGeneration = useRef(0);
+  const focused = useRef(false);
 
   const load = useCallback(async (active: () => boolean) => {
+    const requestId = ++requestGeneration.current;
+    const current = () => active() && requestGeneration.current === requestId;
     try {
       const [account, groups] = await Promise.all([getAccountProfile(), listGroups()]);
-      if (active()) { setProfile(account.profile); setEmail(account.email); setGroupCount(groups.length); setNow(Date.now()); setError(null); }
+      if (current()) {
+        if (availabilityTimer.current) clearTimeout(availabilityTimer.current);
+        availabilityTimer.current = null;
+        const clock = Date.now();
+        const deadline = account.profile.free_until ? Date.parse(account.profile.free_until) : NaN;
+        if (account.profile.is_free && Number.isFinite(deadline) && deadline > clock) {
+          availabilityTimer.current = setTimeout(() => { availabilityTimer.current = null; setNow(Date.now()); }, deadline - clock);
+        }
+        setProfile(account.profile); setEmail(account.email); setGroupCount(groups.length); setNow(clock); setError(null);
+      }
     } catch (reason) {
-      if (active()) setError(reason instanceof Error ? reason.message : 'アカウントを読み込めませんでした。');
-    } finally { if (active()) setLoading(false); }
+      if (current()) setError(reason instanceof Error ? reason.message : 'アカウントを読み込めませんでした。');
+    } finally { if (current()) setLoading(false); }
   }, []);
 
   useFocusEffect(useCallback(() => {
-    let mounted = true;
+    let mounted = true; focused.current = true;
     setLoading(true);
     void load(() => mounted);
-    return () => { mounted = false; };
+    return () => { mounted = false; focused.current = false; requestGeneration.current += 1; if (availabilityTimer.current) clearTimeout(availabilityTimer.current); availabilityTimer.current = null; };
   }, [load]));
 
   return <ScreenLayout title="マイページ" contentStyle={styles.body}>
     {loading ? <ActivityIndicator color={DesignTokens.colors.primary} /> : null}
-    {error ? <Pressable accessibilityRole="button" onPress={() => { setLoading(true); void load(() => true); }}><Text accessibilityRole="alert" style={styles.error}>{error}　再読み込み</Text></Pressable> : null}
+    {error ? <Pressable accessibilityRole="button" disabled={loading} onPress={() => { setLoading(true); void load(() => focused.current); }}><Text accessibilityRole="alert" style={styles.error}>{error}　再読み込み</Text></Pressable> : null}
     {!loading && !error && profile ? <>
       <View style={styles.profileCard}>
         <Text style={styles.eyebrow}>MY PROFILE</Text>

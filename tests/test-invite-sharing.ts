@@ -13,3 +13,12 @@ it('reports a failed Web share when both share and clipboard are unavailable', a
   const result = await shareInviteMessage('invite ABC', 'web', async () => { throw new Error('unsupported'); }, async () => { throw new Error('unavailable'); });
   assert.equal(result, 'failed');
 });
+
+it('does not copy or report an error when the user cancels Web sharing', async () => {
+  let copies = 0;
+  const cancellation = new Error('cancelled');
+  cancellation.name = 'AbortError';
+  const result = await shareInviteMessage('invite ABC', 'web', async () => { throw cancellation; }, async () => { copies++; });
+  assert.equal(result, 'cancelled');
+  assert.equal(copies, 0);
+});

@@ -7,6 +7,7 @@ import { GroupCard } from '@/components/groups/group-card';
 import { Button } from '@/components/ui/button';
 import { DesignTokens } from '@/constants/design-tokens';
 import { apiBaseUrl } from '@/lib/api-url';
+import { notifyAvailabilityChanged, subscribeAvailabilityChanged } from '@/lib/availability-events';
 import { logoutFlow } from '@/lib/logout';
 import { supabase } from '@/lib/supabase';
 import { formatRemaining, isEffectivelyFree } from '@/lib/home-state';
@@ -20,21 +21,37 @@ export default function HomeScreen() {
   const [groups, setGroups] = useState<GroupSummary[]>([]);
   const [now, setNow] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
+  const [groupLoading, setGroupLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [groupError, setGroupError] = useState<string | null>(null);
   const requestGeneration = useRef(0);
+  const availabilityRevision = useRef(0);
+  const focused = useRef(false);
 
   const refresh = useCallback(async (active: () => boolean) => {
     const requestId = ++requestGeneration.current;
     const revision = logoutFlow.revision();
+    const profileAvailabilityRevision = availabilityRevision.current;
     const isCurrent = () => active() && revision === logoutFlow.revision() && requestId === requestGeneration.current;
+    setGroupLoading(true);
     try {
       if (!supabase) throw new Error('接続設定がありません。');
       const { data: auth, error: authError } = await supabase.auth.getSession();
       if (authError || !auth.session || !await logoutFlow.canUseSession()) throw new Error('ログイン状態を確認できませんでした。');
       const ownResult = await supabase.from('profiles').select('id, username, is_free, free_until').eq('id', auth.session.user.id).maybeSingle();
       if (ownResult.error || !ownResult.data) throw new Error('プロフィールを取得できませんでした。');
+      if (isCurrent()) {
+        setProfile(current => {
+          const next = ownResult.data as Profile;
+          return profileAvailabilityRevision === availabilityRevision.current || !current
+            ? next
+            : { ...next, is_free: current.is_free, free_until: current.free_until };
+        });
+        setError(null);
+        setIsLoading(false);
+        setNow(Date.now());
+      }
       let groupRows: GroupSummary[] = [];
       const base = apiBaseUrl();
       let failedGroups = !base;
@@ -47,10 +64,8 @@ export default function HomeScreen() {
       }
       } catch { failedGroups = true; }
       if (isCurrent()) {
-        setProfile(ownResult.data as Profile);
         if (!failedGroups) setGroups(groupRows);
         setGroupError(failedGroups ? 'グループを取得できませんでした。' : null);
-        setError(null);
         setNow(Date.now());
       }
     } catch {
@@ -60,26 +75,29 @@ export default function HomeScreen() {
         setError('ホーム情報を取得できませんでした。再読み込みしてください。');
       }
     } finally {
-      if (isCurrent()) setIsLoading(false);
+      if (isCurrent()) { setIsLoading(false); setGroupLoading(false); }
     }
   }, []);
 
   useFocusEffect(useCallback(() => {
     let mounted = true;
+    focused.current = true;
     const active = () => mounted;
     const load = () => { void refresh(active); };
-    setIsLoading(true);
+    setIsLoading(true); setGroupLoading(true);
     load();
+    const unsubscribeAvailability = subscribeAvailabilityChanged(load);
     const appState = AppState.addEventListener('change', state => { if (state === 'active') load(); });
     const unsubscribe = logoutFlow.subscribe(load);
     const timer = setInterval(() => { setNow(Date.now()); }, 30_000);
-    return () => { mounted = false; appState.remove(); unsubscribe(); clearInterval(timer); };
+    return () => { mounted = false; focused.current = false; requestGeneration.current += 1; appState.remove(); unsubscribe(); unsubscribeAvailability(); clearInterval(timer); };
   }, [refresh]));
 
   async function updateAvailability(isFree: boolean, durationMinutes?: number | null) {
     if (!supabase || isSaving) return;
     const revision = logoutFlow.revision();
     const isCurrent = () => revision === logoutFlow.revision();
+    availabilityRevision.current += 1;
     setIsSaving(true);
     setError(null);
     try {
@@ -95,8 +113,10 @@ export default function HomeScreen() {
       if (!response.ok) throw new Error();
       const result = await response.json() as { is_free: boolean; free_until: string | null };
       if (!isCurrent()) return;
+      availabilityRevision.current += 1;
       setProfile(current => current ? { ...current, is_free: result.is_free, free_until: result.free_until } : current);
       setNow(Date.now());
+      notifyAvailabilityChanged();
       if (isFree && durationMinutes) router.replace('/(tabs)/home');
     } catch {
       if (isCurrent()) setError('暇状態を更新できませんでした。もう一度お試しください。');
@@ -109,6 +129,7 @@ export default function HomeScreen() {
     if (!supabase || isSaving) return;
     const revision = logoutFlow.revision();
     const isCurrent = () => revision === logoutFlow.revision();
+    availabilityRevision.current += 1;
     setIsSaving(true);
     setError(null);
     try {
@@ -121,8 +142,10 @@ export default function HomeScreen() {
       if (!response.ok) throw new Error();
       const result = await response.json() as { is_free: boolean; free_until: string | null };
       if (!isCurrent()) return;
+      availabilityRevision.current += 1;
       setProfile(current => current ? { ...current, is_free: result.is_free, free_until: result.free_until } : current);
       setNow(Date.now());
+      notifyAvailabilityChanged();
     } catch {
       if (isCurrent()) setError('タイマーを延長できませんでした。24時間を超えていないか確認してください。');
     } finally { if (isCurrent()) setIsSaving(false); }
@@ -149,10 +172,10 @@ export default function HomeScreen() {
             ) : <Pressable accessibilityRole="button" onPress={() => router.push('/(tabs)/timer-settings')}><Text style={styles.timerLink}>◷ 自動OFFタイマーを設定  ›</Text></Pressable>}
 
             <View style={styles.sectionHeader}><Text style={styles.sectionTitle}>参加中のグループ</Text><Text style={styles.count}>{groups.length}</Text></View>
-            {isLoading ? <ActivityIndicator style={styles.state} color={DesignTokens.colors.primary} /> : null}
-            {error ? <Pressable accessibilityRole="button" onPress={() => { setIsLoading(true); void refresh(() => true); }}><Text accessibilityRole="alert" style={styles.error}>{error}</Text></Pressable> : null}
-            {groupError ? <Pressable accessibilityRole="button" onPress={() => { setIsLoading(true); void refresh(() => true); }}><Text accessibilityRole="alert" style={styles.error}>{groupError}　再読み込み</Text></Pressable> : null}
-            {!isLoading && !error && !groupError && groups.length === 0 ? <Text style={styles.empty}>参加中のグループはありません。</Text> : null}
+            {groupLoading ? <ActivityIndicator style={styles.state} color={DesignTokens.colors.primary} /> : null}
+            {error ? <Pressable accessibilityRole="button" onPress={() => { setIsLoading(true); void refresh(() => focused.current); }}><Text accessibilityRole="alert" style={styles.error}>{error}</Text></Pressable> : null}
+            {groupError ? <Pressable accessibilityRole="button" onPress={() => { setIsLoading(true); void refresh(() => focused.current); }}><Text accessibilityRole="alert" style={styles.error}>{groupError}　再読み込み</Text></Pressable> : null}
+            {!groupLoading && !error && !groupError && groups.length === 0 ? <Text style={styles.empty}>参加中のグループはありません。</Text> : null}
             {groups.map(group => <GroupCard key={group.id} title={group.name}
               subtitle={`${group.free_count}人が暇 · メンバー${group.member_count}人`}
               onPress={() => router.push({ pathname: '/groups/[id]', params: { id: group.id } } as unknown as Href)} />)}
