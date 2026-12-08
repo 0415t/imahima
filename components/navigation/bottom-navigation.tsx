@@ -56,7 +56,10 @@ export function BottomNavigation({ state, descriptors, navigation }: BottomTabBa
     };
   }, [hideOnKeyboard]);
 
-  if (hideOnKeyboard && Keyboard.isVisible()) return null;
+  const hiddenRoutes = new Set(['preview', 'timer-settings']);
+  const tabBarStyle = currentRoute ? descriptors[currentRoute.key]?.options.tabBarStyle : undefined;
+  const explicitlyHidden = typeof tabBarStyle === 'object' && tabBarStyle !== null && 'display' in tabBarStyle && tabBarStyle.display === 'none';
+  if (!currentRoute || hiddenRoutes.has(currentRoute.name) || explicitlyHidden || (hideOnKeyboard && Keyboard.isVisible())) return null;
 
   return (
     <View style={[styles.container, { height: DesignTokens.sizes.navigationHeight + insets.bottom, paddingBottom: 12 + insets.bottom }]}>

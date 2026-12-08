@@ -22,5 +22,6 @@ export default function TabLayout() {
     <Tabs.Screen name="account" options={{ title: 'マイページ' }} />
     <Tabs.Screen name="preview" options={{ href: null }} />
     <Tabs.Screen name="explore" options={{ href: null }} />
+    <Tabs.Screen name="timer-settings" options={{ href: null }} />
   </Tabs>;
 }

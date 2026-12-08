@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, feat/figma-integration]
+    branches: [main, feat/figma-integration, feat/figma-auth, feat/figma-home, feat/figma-groups, feat/figma-chat, feat/figma-account]
 
 permissions:
   contents: read
