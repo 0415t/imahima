@@ -29,3 +29,16 @@ it('shares a keyed lock across screen instances and notifies subscribers on acqu
   assert.equal(remountedScreen.acquire(), true);
   remountedScreen.release();
 });
+
+it('waits for a shared operation to release before allowing a refreshed read to proceed', async () => {
+  const lock = getSharedOperationLock('test-group-rename:wait');
+  assert.equal(lock.acquire(), true);
+  let released = false;
+  const waiting = lock.waitUntilReleased().then(() => { released = true; });
+  await Promise.resolve();
+  assert.equal(released, false);
+  lock.release();
+  await waiting;
+  assert.equal(released, true);
+  await lock.waitUntilReleased();
+});

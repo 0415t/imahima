@@ -4,6 +4,28 @@ import { it } from 'node:test';
 import { loadSource } from './helpers/load-source';
 import { formatRemaining, isEffectivelyFree } from '../lib/home-state';
 
+function findTimerText(rendered: string): string | undefined {
+  function visit(node: unknown): string | undefined {
+    if (Array.isArray(node)) return node.map(visit).find(Boolean);
+    if (!node || typeof node !== 'object') return undefined;
+    const element = node as { type?: unknown; children?: unknown[] };
+    if (element.type === 'text') {
+      const text = (element.children ?? []).map(child => typeof child === 'string' ? child : visit(child) ?? '').join('');
+      if (text.includes('自動OFFまで')) return text;
+    }
+    return (element.children ?? []).map(visit).find(Boolean);
+  }
+  return visit(JSON.parse(rendered) as unknown);
+}
+
+it('reads the timer label without matching the 30-minute extension button title', () => {
+  const rendered = JSON.stringify({ type: 'view', children: [
+    { type: 'button', props: { title: '30分延長' }, children: [] },
+    { type: 'text', children: ['◷ 自動OFFまで 1分'] },
+  ] });
+  assert.equal(findTimerText(rendered), '◷ 自動OFFまで 1分');
+});
+
 function createScreen() {
   let now = Date.parse('2026-11-17T12:00:00Z');
   let fail = false;
@@ -257,7 +279,8 @@ for (const failedOperation of ['toggle', 'extend'] as const) {
       const extendedDeadline = new Date(Date.parse('2026-11-17T12:00:00Z') + 30 * 60_000).toISOString();
       refreshStartedBeforeWrite.resolve({ is_free: true, free_until: extendedDeadline });
       await setImmediate();
-      assert.match(screen.render(), /30分/, 'the successful refresh must be allowed to publish the extended server deadline');
+      assert.equal(findTimerText(screen.render()), `◷ 自動OFFまで ${formatRemaining(extendedDeadline, Date.parse('2026-11-17T12:00:00Z'))}`,
+        'the timer text itself must show the refreshed 30-minute server deadline');
       assert.equal(screen.availabilityNotifications, notificationsBeforeWrite, 'a failed write must not publish an additional change event');
     } finally { screen.unmount(); }
   });
@@ -276,7 +299,7 @@ it('refreshes the home timer after an availability event and unsubscribes when f
 
     const updated = screen.render();
     assert.equal(screen.requests, requestsBeforeChange + 1, 'one event should cause only one refresh');
-    assert.match(updated, /30分/);
+    assert.equal(findTimerText(updated), `◷ 自動OFFまで ${formatRemaining(new Date(Date.parse('2026-11-17T12:00:00Z') + 30 * 60_000).toISOString(), Date.parse('2026-11-17T12:00:00Z'))}`);
     assert.match(updated, /いま暇をOFF/);
 
     screen.unmount();

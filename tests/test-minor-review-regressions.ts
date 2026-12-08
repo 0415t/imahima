@@ -270,11 +270,17 @@ it('blocks duplicate group renames synchronously and allows another save after s
 it('shares a pending group rename lock across blur and screen remount, then releases it to the focused screen', async () => {
   const saves: (() => void)[] = [];
   let requests = 0;
+  let groupRequests = 0;
+  let groupName = 'Group';
+  const groupLoads: ((group: { id: string; name: string; is_creator: boolean }) => void)[] = [];
   const modules = {
     'react-native': { ActivityIndicator: 'spinner', Pressable: 'pressable', StyleSheet: { create: (value: unknown) => value }, Text: 'text' },
     '@/components/screen-layout': { ScreenLayout: 'layout' }, '@/components/ui/button': { Button: 'button' }, '@/components/ui/text-field': { TextField: 'text-field' },
     '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', text: '#203d36', muted: '#6b7c76', danger: '#b84949', dangerBackground: '#fff0ee' } } },
-    '@/lib/groups-api': { getGroup: async () => ({ id: 'group-1', name: 'Group', is_creator: true }), renameGroup: () => { requests++; return new Promise<void>(resolve => saves.push(resolve)); } },
+    '@/lib/groups-api': {
+      getGroup: () => { groupRequests++; return new Promise(resolve => groupLoads.push(resolve)); },
+      renameGroup: (_id: string, name: string) => { requests++; return new Promise<void>(resolve => saves.push(() => { groupName = name; resolve(); })); },
+    },
     '@/lib/group-form-validation': { normalizeGroupName: (value: string) => value },
     '@/lib/operation-lock': { createOperationLock, getSharedOperationLock },
   };
@@ -284,25 +290,124 @@ it('shares a pending group rename lock across blur and screen remount, then rele
   const submit = (screen: ReturnType<typeof createScreen>) => flatten(screen.render()).find(node => node.type === 'button' && typeof node.props?.loading === 'boolean' && typeof node.props?.onPress === 'function');
   let second: ReturnType<typeof createScreen> | undefined;
   try {
-    first.render(); await setImmediate();
+    first.render();
+    groupLoads[0]({ id: 'group-1', name: groupName, is_creator: true });
+    await setImmediate();
+    const firstField = flatten(first.render()).find(node => node.type === 'text-field');
+    (firstField?.props?.onChangeText as (value: string) => void)('Name A');
     (submit(first)?.props?.onPress as () => void)();
     assert.equal(requests, 1);
     first.unmount();
 
     second = createScreen();
-    second.render(); await setImmediate();
-    assert.equal(submit(second)?.props?.disabled, true, 'the remounted screen must reflect the in-flight operation');
-    (submit(second)?.props?.onPress as () => void)();
+    second.render();
+    assert.equal(groupRequests, 1, 'the remounted screen must wait for the in-flight save before reading group data');
+    assert.equal(submit(second), undefined, 'the remounted screen must not expose saving until refreshed creator data arrives');
     assert.equal(requests, 1, 'a remount must not reset the group-scoped lock');
 
     saves[0](); await setImmediate();
-    assert.equal(submit(second)?.props?.disabled, false, 'the mounted screen must observe lock release');
+    assert.equal(groupRequests, 2, 'the screen must read group data again after save completion');
+    assert.equal(submit(second), undefined, 'saving must stay unavailable until the refreshed group data arrives');
+    groupLoads[1]({ id: 'group-1', name: groupName, is_creator: true });
+    await setImmediate();
+    assert.equal(flatten(second.render()).find(node => node.type === 'text-field')?.props?.value, 'Name A');
+    assert.equal(submit(second)?.props?.disabled, false, 'the refreshed screen becomes usable after data loads');
     assert.equal(routeChanges, 0, 'the old generation must not navigate after its screen was removed');
+    (flatten(second.render()).find(node => node.type === 'text-field')?.props?.onChangeText as (value: string) => void)('Name B');
     (submit(second)?.props?.onPress as () => void)();
     assert.equal(requests, 2, 'a new save is allowed after the old request finishes');
     saves[1](); await setImmediate();
     assert.equal(routeChanges, 1, 'the current generation may navigate after its own save');
-  } finally { first.unmount(); second?.unmount(); }
+  } finally { first.unmount(); second?.unmount(); getSharedOperationLock('group-rename:group-1').release(); }
+});
+
+it('reloads the latest group after a pending rename fails before allowing another save', async () => {
+  let rejectSave!: (reason: Error) => void;
+  let getGroupCalls = 0;
+  const groupLoads: { resolve(group: { id: string; name: string; is_creator: boolean }): void; reject(reason: Error): void }[] = [];
+  const screenModules = {
+    'react-native': { ActivityIndicator: 'spinner', Pressable: 'pressable', StyleSheet: { create: (value: unknown) => value }, Text: 'text' },
+    '@/components/screen-layout': { ScreenLayout: 'layout' }, '@/components/ui/button': { Button: 'button' }, '@/components/ui/text-field': { TextField: 'text-field' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', text: '#203d36', muted: '#6b7c76', danger: '#b84949', dangerBackground: '#fff0ee' } } },
+    '@/lib/groups-api': {
+      getGroup: () => { getGroupCalls++; return new Promise((resolve, reject) => groupLoads.push({ resolve, reject })); },
+      renameGroup: () => new Promise<void>((_resolve, reject) => { rejectSave = reject; }),
+    },
+    '@/lib/group-form-validation': { normalizeGroupName: (value: string) => value },
+    '@/lib/operation-lock': { createOperationLock, getSharedOperationLock },
+  };
+  const screen = createFocusedScreen('app/(tabs)/groups/[id]/settings.tsx', screenModules);
+  const submit = () => flatten(screen.render()).find(node => node.type === 'button' && typeof node.props?.loading === 'boolean' && typeof node.props?.onPress === 'function');
+  let remounted: ReturnType<typeof createFocusedScreen> | undefined;
+  try {
+    screen.render();
+    groupLoads[0].resolve({ id: 'group-1', name: 'Existing name', is_creator: true });
+    await setImmediate();
+    (flatten(screen.render()).find(node => node.type === 'text-field')?.props?.onChangeText as (value: string) => void)('Uncommitted name');
+    (submit()?.props?.onPress as () => void)();
+    screen.unmount();
+
+    remounted = createFocusedScreen('app/(tabs)/groups/[id]/settings.tsx', screenModules);
+    remounted.render();
+    assert.equal(getGroupCalls, 1, 'a new focus must not read stale server data while save is pending');
+    rejectSave(new Error('offline'));
+    await setImmediate();
+    assert.equal(getGroupCalls, 2, 'the failed save must also be followed by a fresh group read');
+    assert.equal(flatten(remounted.render()).find(node => node.type === 'button' && typeof node.props?.loading === 'boolean'), undefined,
+      'saving must not be available before refreshed creator data is read');
+    groupLoads[1].reject(new Error('reload offline'));
+    await setImmediate();
+    assert.equal(flatten(remounted.render()).find(node => node.type === 'button' && typeof node.props?.loading === 'boolean'), undefined,
+      'a failed refresh must keep saving unavailable until a successful retry');
+    const retry = flatten(remounted.render()).find(node => node.type === 'button' && node.props?.variant === 'outline');
+    assert.ok(retry, 'a failed refresh must expose a retry action');
+    (retry?.props?.onPress as () => void)();
+    remounted.render();
+    assert.equal(getGroupCalls, 3);
+    groupLoads[2].resolve({ id: 'group-1', name: 'Existing name', is_creator: true });
+    await setImmediate();
+    assert.equal(flatten(remounted.render()).find(node => node.type === 'text-field')?.props?.value, 'Existing name');
+    assert.equal(flatten(remounted.render()).find(node => node.type === 'button' && typeof node.props?.loading === 'boolean')?.props?.disabled, false,
+      'fresh data after a failed save should make retry possible');
+  } finally { screen.unmount(); remounted?.unmount(); getSharedOperationLock('group-rename:group-1').release(); }
+});
+
+it('keeps a retained settings form disabled until its post-save focus reload succeeds', async () => {
+  const saves: (() => void)[] = [];
+  let groupName = 'Initial name';
+  let getGroupCalls = 0;
+  let resolveReload!: (group: { id: string; name: string; is_creator: boolean }) => void;
+  const screen = createFocusedScreen('app/(tabs)/groups/[id]/settings.tsx', {
+    'react-native': { ActivityIndicator: 'spinner', Pressable: 'pressable', StyleSheet: { create: (value: unknown) => value }, Text: 'text' },
+    '@/components/screen-layout': { ScreenLayout: 'layout' }, '@/components/ui/button': { Button: 'button' }, '@/components/ui/text-field': { TextField: 'text-field' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', text: '#203d36', muted: '#6b7c76', danger: '#b84949', dangerBackground: '#fff0ee' } } },
+    '@/lib/groups-api': {
+      getGroup: () => {
+        getGroupCalls++;
+        if (getGroupCalls === 1) return Promise.resolve({ id: 'group-1', name: groupName, is_creator: true });
+        return new Promise(resolve => { resolveReload = resolve; });
+      },
+      renameGroup: (_id: string, name: string) => new Promise<void>(resolve => saves.push(() => { groupName = name; resolve(); })),
+    },
+    '@/lib/group-form-validation': { normalizeGroupName: (value: string) => value },
+    '@/lib/operation-lock': { createOperationLock, getSharedOperationLock },
+  });
+  const saveButton = () => flatten(screen.render()).find(node => node.type === 'button' && typeof node.props?.loading === 'boolean');
+  try {
+    screen.render(); await setImmediate();
+    (flatten(screen.render()).find(node => node.type === 'text-field')?.props?.onChangeText as (value: string) => void)('Saved name');
+    (saveButton()?.props?.onPress as () => void)();
+    screen.blur(); screen.refocus();
+    assert.equal(getGroupCalls, 1, 'refocus must wait for the ongoing save before starting a read');
+    assert.equal(saveButton()?.props?.disabled, true, 'the retained edit form must be disabled while awaiting save and reload');
+    saves[0](); await setImmediate();
+    assert.equal(getGroupCalls, 2);
+    assert.equal(saveButton()?.props?.disabled, true, 'the form stays disabled while the latest name is still loading');
+    resolveReload({ id: 'group-1', name: groupName, is_creator: true });
+    await setImmediate();
+    assert.equal(flatten(screen.render()).find(node => node.type === 'text-field')?.props?.value, 'Saved name');
+    assert.equal(saveButton()?.props?.disabled, false, 'saving becomes available after the fresh group data succeeds');
+  } finally { screen.unmount(); getSharedOperationLock('group-rename:group-1').release(); }
 });
 
 it('releases a save completed while blurred and allows saving after refocus', async () => {
@@ -327,7 +432,7 @@ it('releases a save completed while blurred and allows saving after refocus', as
     (submit()?.props?.onPress as () => void)();
     assert.equal(requests, 2, 'a completed off-screen operation must not leave a stale lock');
     saves[1](); await setImmediate();
-  } finally { screen.unmount(); }
+  } finally { screen.unmount(); getSharedOperationLock('group-rename:group-1').release(); }
 });
 
 it('clears the group rename lock after failure and permits retry', async () => {
@@ -355,7 +460,7 @@ it('clears the group rename lock after failure and permits retry', async () => {
     assert.equal(requests, 2, 'failure must release the operation lock for retry');
     resolveRetry(); await setImmediate();
     assert.equal(submit()?.props?.disabled, false);
-  } finally { screen.unmount(); }
+  } finally { screen.unmount(); getSharedOperationLock('group-rename:group-1').release(); }
 });
 
 it('keeps a newer chat history loading when an older request settles, then clears loading when delete invalidates history', async () => {
