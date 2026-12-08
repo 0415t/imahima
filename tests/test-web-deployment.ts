@@ -23,8 +23,18 @@ describe('web and API serving', () => {
   before(async () => {
     root = mkdtempSync(join(tmpdir(), 'imahima-web-'));
     mkdirSync(join(root, '_expo', 'static', 'js'), { recursive: true });
+    mkdirSync(join(root, 'groups', '[id]'), { recursive: true });
+    mkdirSync(join(root, 'account'), { recursive: true });
     writeFileSync(join(root, 'index.html'), '<h1>landing</h1>');
     writeFileSync(join(root, 'sign-in.html'), '<h1>sign-in</h1>');
+    writeFileSync(join(root, 'account.html'), '<h1>account</h1>');
+    writeFileSync(join(root, 'account', 'settings.html'), '<h1>settings</h1>');
+    writeFileSync(join(root, 'groups', 'index.html'), '<h1>groups-index</h1>');
+    writeFileSync(join(root, 'groups', '[id].html'), '<h1>group-detail</h1>');
+    writeFileSync(join(root, 'groups', '[id]', 'chat.html'), '<h1>group-chat</h1>');
+    writeFileSync(join(root, 'groups', '[id]', 'invite.html'), '<h1>group-invite</h1>');
+    writeFileSync(join(root, 'groups', '[id]', 'leave.html'), '<h1>group-leave</h1>');
+    writeFileSync(join(root, 'groups', '[id]', 'settings.html'), '<h1>group-settings</h1>');
     writeFileSync(join(root, '+not-found.html'), '<h1>missing page</h1>');
     writeFileSync(join(root, '_expo', 'static', 'js', 'app-abc.js'), 'console.log(1)');
     writeFileSync(join(root, '.secret'), 'hidden');
@@ -54,6 +64,42 @@ describe('web and API serving', () => {
     }
   });
 
+  it('serves Expo directory-index and colliding file routes on direct requests and reloads', async () => {
+    for (const [path, body] of [
+      ['/groups', 'groups-index'], ['/groups/', 'groups-index'],
+      ['/account', 'account'], ['/account/', 'account'], ['/account/settings', 'settings'],
+    ]) {
+      for (const method of ['GET', 'HEAD']) {
+        const response = await fetch(origin + path, { method });
+        assert.equal(response.status, 200, `${method} ${path}`);
+        assert.match(response.headers.get('content-type') ?? '', /html/, path);
+        assert.equal(response.headers.get('x-robots-tag'), 'noindex, nofollow', path);
+        assert.equal(response.headers.get('cache-control'), 'no-cache', path);
+        if (method === 'GET') assert.match(await response.text(), new RegExp(body), path);
+        else await response.arrayBuffer();
+      }
+    }
+  });
+
+  it('serves only known Expo group dynamic-route templates for UUID paths', async () => {
+    const id = '8e009043-58ec-4410-8ade-d3ab89d74eed';
+    for (const [path, body] of [
+      [`/groups/${id}`, 'group-detail'], [`/groups/${id}/chat`, 'group-chat'],
+      [`/groups/${id}/invite`, 'group-invite'], [`/groups/${id}/leave`, 'group-leave'],
+      [`/groups/${id}/settings`, 'group-settings'],
+    ]) {
+      const response = await fetch(origin + path);
+      assert.equal(response.status, 200, path);
+      assert.match(await response.text(), new RegExp(body), path);
+      assert.equal(response.headers.get('x-robots-tag'), 'noindex, nofollow', path);
+    }
+    for (const path of ['/groups/not-a-uuid', `/groups/${id}/unknown`]) {
+      const response = await fetch(origin + path);
+      assert.equal(response.status, 404, path);
+      assert.match(await response.text(), /missing page/, path);
+    }
+  });
+
   it('caches hashed build output as immutable', async () => {
     const response = await fetch(origin + '/_expo/static/js/app-abc.js');
     assert.equal(response.status, 200);
@@ -61,7 +107,7 @@ describe('web and API serving', () => {
   });
 
   it('returns the HTML 404 page without any SPA fallback', async () => {
-    for (const path of ['/unknown-page', '/home/extra', '/health', '/profiles/me/is-free', '/groups', '/.secret']) {
+    for (const path of ['/unknown-page', '/home/extra', '/health', '/profiles/me/is-free', '/groups/not-a-uuid', '/.secret']) {
       const response = await fetch(origin + path);
       assert.equal(response.status, 404, path);
       assert.match(await response.text(), /missing page/, path);
@@ -102,8 +148,12 @@ describe('Web indexing control', () => {
   for (const value of [undefined, 'true', 'false', '', 'FALSE', 'invalid']) {
     it(`sets Web headers with WEB_NOINDEX=${String(value)}`, async () => {
       const root = mkdtempSync(join(tmpdir(), 'imahima-noindex-'));
+      mkdirSync(join(root, 'groups'), { recursive: true });
+      mkdirSync(join(root, 'account'), { recursive: true });
       writeFileSync(join(root, 'index.html'), '<h1>landing</h1>');
       writeFileSync(join(root, 'sign-in.html'), '<h1>sign-in</h1>');
+      writeFileSync(join(root, 'account.html'), '<h1>account</h1>');
+      writeFileSync(join(root, 'groups', 'index.html'), '<h1>groups</h1>');
       writeFileSync(join(root, '+not-found.html'), '<h1>missing</h1>');
       const app = express();
       app.use(webStatic(root, { WEB_NOINDEX: value }));
@@ -112,7 +162,7 @@ describe('Web indexing control', () => {
       await once(server, 'listening');
       try {
         const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-        for (const path of ['/', '/sign-in', '/missing']) {
+        for (const path of ['/', '/sign-in', '/account', '/groups', '/missing']) {
           for (const method of ['GET', 'HEAD']) {
             const response = await fetch(origin + path, { method });
             assert.equal(response.status, path === '/missing' ? 404 : 200);
