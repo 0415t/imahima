@@ -31,56 +31,57 @@ export default function GroupChatScreen() {
   const [deleting, setDeleting] = useState(false);
   const [selectedMessage, setSelectedMessage] = useState<ChatMessage | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const eventSequence = useRef('0');
-  const polling = useRef<number | null>(null);
-  const initialized = useRef(false);
   const requestState = useRef(createChatRequestState(createClientMessageId));
   const sendingGeneration = useRef<number | null>(null);
   const scroll = useRef<ScrollView>(null);
 
-  const syncEvents = useCallback(async (active: () => boolean, generation: number) => {
-    if (!roomId || !initialized.current || polling.current === generation) return;
-    polling.current = generation;
+  const syncEvents = useCallback(async (generation: number) => {
+    if (!roomId) return;
     try {
-      for (let page = 0; page < 5; page += 1) {
-        const result = await getChatUpdates(roomId, eventSequence.current);
-        if (!active()) return;
-        eventSequence.current = result.next_after_event_seq ?? eventSequence.current;
-        if (result.messages.length) setMessages(current => mergeMessageStates(current, result.messages));
-        if (!result.has_more) break;
-      }
-      if (active()) setError(null);
+      const completed = await requestState.current.runSyncRequest(
+        generation,
+        async afterEventSeq => {
+          const result = await getChatUpdates(roomId, afterEventSeq);
+          return { sequence: result.next_after_event_seq, hasMore: result.has_more, value: result };
+        },
+        (result, isCurrent) => {
+          if (result.messages.length) setMessages(current => isCurrent() ? mergeMessageStates(current, result.messages) : current);
+        },
+      );
+      if (completed) setError(null);
     } catch (reason) {
-      if (active()) setError(reason instanceof Error ? reason.message : 'チャットを更新できませんでした。');
-    } finally { if (polling.current === generation) polling.current = null; }
+      if (requestState.current.isCurrent(generation)) setError(reason instanceof Error ? reason.message : 'チャットを更新できませんでした。');
+    }
   }, [roomId]);
 
   const load = useCallback(async (active: () => boolean) => {
     if (!roomId) { setError('グループが見つかりません。'); setLoading(false); return; }
+    const request = requestState.current.beginHistoryRequest();
     try {
-      if (!supabase) throw new Error('Supabaseの接続設定がありません。');
-      const { data, error: authError } = await supabase.auth.getSession();
-      if (authError || !data.session || !await logoutFlow.canUseSession()) throw new Error('ログイン状態を確認できませんでした。');
-      if (active()) setUserId(data.session.user.id);
-      const [history, members, group] = await Promise.all([getChatHistory(roomId), getGroupMembers(roomId), getGroup(roomId)]);
-      if (!active()) return;
-      setMessages(mergeMessageStates([], history.messages));
-      eventSequence.current = history.sync_event_seq;
-      setMemberCount(members.members.length);
-      initialized.current = true;
-      if (active()) setTitle(group.name);
-      setError(null);
+      const completed = await requestState.current.runHistoryRequest(request, async () => {
+        if (!supabase) throw new Error('Supabaseの接続設定がありません。');
+        const { data, error: authError } = await supabase.auth.getSession();
+        if (authError || !data.session || !await logoutFlow.canUseSession()) throw new Error('ログイン状態を確認できませんでした。');
+        const [history, members, group] = await Promise.all([getChatHistory(roomId), getGroupMembers(roomId), getGroup(roomId)]);
+        return { sequence: history.sync_event_seq, value: { history, members, group, userId: data.session.user.id } };
+      }, ({ history, members, group, userId }, isCurrent) => {
+        if (!active() || !isCurrent()) return;
+        setUserId(userId);
+        setMessages(current => isCurrent() ? mergeMessageStates([], history.messages) : current);
+        setMemberCount(members.members.length);
+        setTitle(group.name);
+      });
+      if (completed && active() && requestState.current.isHistoryCurrent(request)) setError(null);
     } catch (reason) {
-      if (active()) setError(reason instanceof Error ? reason.message : 'チャットを読み込めませんでした。');
-    } finally { if (active()) setLoading(false); }
+      if (active() && requestState.current.isHistoryCurrent(request)) setError(reason instanceof Error ? reason.message : 'チャットを読み込めませんでした。');
+    } finally {
+      if (active() && requestState.current.isHistoryCurrent(request)) setLoading(false);
+    }
   }, [roomId]);
 
   useFocusEffect(useCallback(() => {
     const generation = requestState.current.beginGeneration();
     const active = () => requestState.current.isCurrent(generation);
-    initialized.current = false;
-    eventSequence.current = '0';
-    polling.current = null;
     sendingGeneration.current = null;
     setTitle('グループチャット');
     setMemberCount(0);
@@ -93,11 +94,9 @@ export default function GroupChatScreen() {
     setDeleting(false);
     setLoading(true);
     void load(active);
-    const timer = setInterval(() => { void syncEvents(active, generation); }, 3_000);
+    const timer = setInterval(() => { void syncEvents(generation); }, 3_000);
     return () => {
       if (requestState.current.isCurrent(generation)) requestState.current.beginGeneration();
-      initialized.current = false;
-      if (polling.current === generation) polling.current = null;
       if (sendingGeneration.current === generation) sendingGeneration.current = null;
       clearInterval(timer);
     };
@@ -113,10 +112,10 @@ export default function GroupChatScreen() {
     setSending(true); setError(null);
     try {
       await sendChatMessage(roomId, body, clientMessageId);
+      requestState.current.clearMessageId(roomId, userId, body, clientMessageId);
       if (!active()) return;
-      requestState.current.clearMessageId(roomId, userId, body);
       setDraft(current => current === draft ? '' : current);
-      await syncEvents(active, generation);
+      await syncEvents(generation);
       if (active()) setTimeout(() => { if (active()) scroll.current?.scrollToEnd({ animated: true }); }, 0);
     } catch (reason) { if (active()) setError(reason instanceof Error ? reason.message : 'メッセージを送信できませんでした。'); }
     finally { if (sendingGeneration.current === generation) { sendingGeneration.current = null; setSending(false); } }
@@ -131,9 +130,11 @@ export default function GroupChatScreen() {
     try {
       const result = await deleteChatMessage(roomId, selected.id);
       if (!active()) return;
+      requestState.current.invalidateHistoryRequests();
+      requestState.current.invalidateSyncRequests();
       if (result.message) setMessages(current => mergeMessageStates(current, [result.message]));
       setSelectedMessage(null);
-      await syncEvents(active, generation);
+      await syncEvents(generation);
     } catch (reason) { if (active()) setError(reason instanceof Error ? reason.message : 'メッセージを削除できませんでした。'); }
     finally { if (active()) setDeleting(false); }
   }

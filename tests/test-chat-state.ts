@@ -25,11 +25,25 @@ it('keeps a retry id for the same room, user and body, but creates a new id afte
   const state = createChatRequestState(() => `id-${++serial}`);
   const first = state.messageId('room-a', 'user-a', 'hello');
   assert.equal(state.messageId('room-a', 'user-a', 'hello'), first);
-  assert.notEqual(state.messageId('room-a', 'user-a', 'different'), first);
-  state.clearMessageId('room-a', 'user-a', 'different');
+  const differentId = state.messageId('room-a', 'user-a', 'different');
+  assert.notEqual(differentId, first);
+  state.clearMessageId('room-a', 'user-a', 'different', differentId);
   assert.notEqual(state.messageId('room-a', 'user-a', 'different'), 'id-2');
   assert.notEqual(state.messageId('room-b', 'user-a', 'hello'), first);
   assert.notEqual(state.messageId('room-a', 'user-b', 'hello'), first);
+});
+
+it('does not let an older send completion clear the ID for a later submission of the same text', () => {
+  let serial = 0;
+  const state = createChatRequestState(() => `id-${++serial}`);
+  const oldId = state.messageId('room-a', 'user-a', 'hello');
+  state.messageId('room-a', 'user-a', 'different text');
+  const newId = state.messageId('room-a', 'user-a', 'hello');
+
+  state.clearMessageId('room-a', 'user-a', 'hello', oldId);
+
+  assert.notEqual(newId, oldId);
+  assert.equal(state.messageId('room-a', 'user-a', 'hello'), newId);
 });
 
 it('invalidates results from an earlier chat focus generation', () => {
@@ -38,4 +52,99 @@ it('invalidates results from an earlier chat focus generation', () => {
   const currentRequest = state.beginGeneration();
   assert.equal(state.isCurrent(oldRequest), false);
   assert.equal(state.isCurrent(currentRequest), true);
+});
+
+it('drops an in-flight event response after a history reload without restoring deleted messages or rewinding the cursor', async () => {
+  const state = createChatRequestState(() => 'unused');
+  const generation = state.beginGeneration();
+  const initialHistory = state.beginHistoryRequest();
+  assert.equal(state.completeHistory(initialHistory, '40'), true);
+
+  let resolveEvents!: (value: { cursor: string; messages: ChatMessage[] }) => void;
+  const pendingEvents = new Promise<{ cursor: string; messages: ChatMessage[] }>(resolve => { resolveEvents = resolve; });
+  let messages = [message('m1', '1', null)];
+  const syncTask = state.runSyncRequest(generation, async () => {
+    const result = await pendingEvents;
+    return { sequence: result.cursor, hasMore: false, value: result.messages };
+  }, (updates, isCurrent) => {
+    if (isCurrent()) messages = mergeMessageStates(messages, updates);
+  });
+
+  const reload = state.beginHistoryRequest();
+  const reloadApplied = await state.runHistoryRequest(reload, async () => ({
+    sequence: '50', value: [message('m1', '1', null)],
+  }), (history, isCurrent) => { if (isCurrent()) messages = history; });
+  assert.equal(reloadApplied, true);
+  resolveEvents({ cursor: '45', messages: [message('m1', '1', 'stale body')] });
+  assert.equal(await syncTask, false);
+
+  assert.equal(state.eventSequence(), '50');
+  assert.equal(messages[0].body, null);
+});
+
+it('allows only the newest overlapping history response to replace the chat state', async () => {
+  const state = createChatRequestState(() => 'unused');
+  state.beginGeneration();
+  const older = state.beginHistoryRequest();
+  let resolveOld!: (value: { sequence: string; value: string }) => void;
+  const oldResponse = new Promise<{ sequence: string; value: string }>(resolve => { resolveOld = resolve; });
+  let value = '';
+  const oldRequest = state.runHistoryRequest(older, () => oldResponse, (loaded, isCurrent) => {
+    if (isCurrent()) value = loaded;
+  });
+  const newer = state.beginHistoryRequest();
+  assert.equal(await state.runHistoryRequest(newer, async () => ({ sequence: '12', value: 'newer' }), (loaded, isCurrent) => {
+    if (isCurrent()) value = loaded;
+  }), true);
+  resolveOld({ sequence: '8', value: 'older' });
+  assert.equal(await oldRequest, false);
+  assert.equal(value, 'newer');
+  assert.equal(state.eventSequence(), '12');
+});
+
+it('invalidates event responses already in flight when a delete succeeds', async () => {
+  const state = createChatRequestState(() => 'unused');
+  const generation = state.beginGeneration();
+  const history = state.beginHistoryRequest();
+  state.completeHistory(history, '20');
+  let resolveEvents!: (value: { sequence: string; hasMore: boolean; value: ChatMessage[] }) => void;
+  const oldEvents = new Promise<{ sequence: string; hasMore: boolean; value: ChatMessage[] }>(resolve => { resolveEvents = resolve; });
+  let messages = [message('m1', '1', 'hello')];
+  const oldSync = state.runSyncRequest(generation, () => oldEvents, (updates, isCurrent) => {
+    if (isCurrent()) messages = mergeMessageStates(messages, updates);
+  });
+
+  state.invalidateSyncRequests();
+  messages = mergeMessageStates(messages, [message('m1', '1', null)]);
+  resolveEvents({ sequence: '21', hasMore: false, value: [message('m1', '1', 'stale body')] });
+
+  assert.equal(await oldSync, false);
+  assert.equal(state.eventSequence(), '20');
+  assert.equal(messages[0].body, null);
+});
+
+it('drops an older history response after delete and keeps event polling enabled', async () => {
+  const state = createChatRequestState(() => 'unused');
+  const generation = state.beginGeneration();
+  const initialHistory = state.beginHistoryRequest();
+  assert.equal(state.completeHistory(initialHistory, '20'), true);
+  const reload = state.beginHistoryRequest();
+  let resolveHistory!: (value: { sequence: string; value: ChatMessage[] }) => void;
+  const staleHistory = new Promise<{ sequence: string; value: ChatMessage[] }>(resolve => { resolveHistory = resolve; });
+  let messages = [message('m1', '1', 'hello')];
+  const reloadTask = state.runHistoryRequest(reload, () => staleHistory, (history, isCurrent) => {
+    if (isCurrent()) messages = history;
+  });
+
+  state.invalidateHistoryRequests();
+  state.invalidateSyncRequests();
+  messages = mergeMessageStates(messages, [message('m1', '1', null)]);
+  resolveHistory({ sequence: '21', value: [message('m1', '1', 'stale body')] });
+
+  assert.equal(await reloadTask, false);
+  assert.equal(messages[0].body, null);
+  assert.equal(state.eventSequence(), '20');
+  const nextSync = state.beginSyncRequest(generation);
+  assert.ok(nextSync);
+  if (nextSync) state.finishSyncRequest(nextSync);
 });

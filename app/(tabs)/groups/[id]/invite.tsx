@@ -37,7 +37,7 @@ export default function GroupInviteScreen() {
     <Text style={styles.title}>招待コードで、{ '\n' }友達を招待しよう。</Text>
     <Text style={styles.description}>このコードを友達に共有してください。</Text>
     {loading ? <ActivityIndicator color={DesignTokens.colors.primary} /> : null}
-    {code ? <View style={styles.codeCard}><Text style={styles.code}>{code}</Text><Text style={styles.caption}>招待コード</Text></View> : null}
+    {code ? <View style={styles.codeCard}><Text selectable style={styles.code}>{code}</Text><Text style={styles.caption}>招待コード</Text></View> : null}
     {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
     {shareStatus ? <Text accessibilityRole="alert" style={styles.error}>{shareStatus}</Text> : null}
     <Button title="コードを共有" disabled={!code} onPress={() => void shareCode()} />
