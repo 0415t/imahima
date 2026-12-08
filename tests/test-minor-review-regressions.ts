@@ -4,6 +4,7 @@ import { it } from 'node:test';
 import { loadSource } from './helpers/load-source';
 import type { ChatMessage } from '../lib/chat-state';
 import { createChatRequestState } from '../lib/chat-request-state';
+import { createOperationLock } from '../lib/operation-lock';
 
 function createFocusedScreen(path: string, modules: Record<string, unknown>, globals: Record<string, unknown> = {}) {
   let cursor = 0;
@@ -36,6 +37,8 @@ function createFocusedScreen(path: string, modules: Record<string, unknown>, glo
   }, { React: react, ...globals });
   return {
     render() { cursor = 0; callbackCursor = 0; return screen.default(); },
+    blur() { cleanup?.(); cleanup = undefined; focused = undefined; },
+    refocus() { cursor = 0; callbackCursor = 0; screen.default(); },
     unmount() { cleanup?.(); cleanup = undefined; focused = undefined; },
   };
 }
@@ -127,6 +130,32 @@ it('does not schedule a group availability timer for members with unlimited or o
   finally { screen.unmount(); }
 });
 
+it('recomputes retained group member expiry when returning after the old timer was cleared', async () => {
+  let now = Date.parse('2026-12-08T00:00:00Z');
+  let groupLoads = 0;
+  const callbacks: (() => void)[] = [];
+  const FakeDate = class extends Date { static now() { return now; } };
+  const screen = createFocusedScreen('app/(tabs)/groups/[id].tsx', {
+    'react-native': { ActivityIndicator: 'spinner', Pressable: 'pressable', ScrollView: 'scroll', StyleSheet: { create: (value: unknown) => value, hairlineWidth: 1 }, Text: 'text', View: 'view' },
+    'react-native-safe-area-context': { SafeAreaView: 'safe-area' }, '@/components/ui/button': { Button: 'button' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', secondary: '#e3f5e9', text: '#203d36', muted: '#6b7c76', border: '#dfe7df', danger: '#b84949', dangerBackground: '#fff0ee' } } },
+    '@/lib/groups-api': {
+      getGroup: async () => { if (++groupLoads > 1) throw new Error('offline'); return { id: 'group-1', name: 'Group', is_creator: false }; },
+      getGroupMembers: async () => ({ members: [{ id: 'timed', username: 'Timed', is_free: true, free_until: new Date(now + 10_000).toISOString() }] }),
+    },
+    '@/lib/home-state': { isEffectivelyFree: (isFree: boolean | null, until: string | null, clock: number) => Boolean(isFree && (until === null || Date.parse(until) > clock)) },
+  }, { Date: FakeDate, setTimeout(callback: () => void) { callbacks.push(callback); return callbacks.length - 1; }, clearTimeout() {} });
+  try {
+    screen.render(); await setImmediate();
+    assert.match(JSON.stringify(screen.render()), /いま暇/);
+    screen.blur();
+    now += 10_001;
+    screen.refocus(); await setImmediate();
+    assert.match(JSON.stringify(screen.render()), /いまは暇じゃない/);
+  } finally { screen.unmount(); }
+  assert.equal(callbacks.length, 1);
+});
+
 it('keeps account availability on until its finite deadline, then updates locally and clears the timer on blur', async () => {
   let now = Date.parse('2026-12-08T00:00:00Z');
   const callbacks: (() => void)[] = [];
@@ -176,10 +205,64 @@ it('does not uppercase case-sensitive invite codes in the join field', () => {
     '@/constants/design-tokens': { DesignTokens: { colors: { text: '#203d36', muted: '#6b7c76', danger: '#b84949', dangerBackground: '#fff0ee' } } },
     '@/lib/groups-api': { joinGroup: async () => ({ group: { id: 'id', name: 'name' } }) },
     '@/lib/group-form-validation': { normalizeInviteCode: (value: string) => value },
+    '@/lib/operation-lock': { createOperationLock },
   }, { React: react });
   const nodes = flatten(page.default());
   const field = nodes.find(node => node.type === 'text-field');
   assert.equal(field?.props?.autoCapitalize, 'none');
+});
+
+it('synchronously blocks duplicate group joins from button and keyboard and releases after completion', async () => {
+  let joins = 0;
+  let finishJoin!: (value: { group: { id: string; name: string } }) => void;
+  const pending = new Promise<{ group: { id: string; name: string } }>(resolve => { finishJoin = resolve; });
+  const screen = createFocusedScreen('app/(tabs)/groups/join.tsx', {
+    'react-native': { Pressable: 'pressable', StyleSheet: { create: (value: unknown) => value }, Text: 'text' },
+    '@/components/screen-layout': { ScreenLayout: 'layout' }, '@/components/ui/button': { Button: 'button' }, '@/components/ui/text-field': { TextField: 'text-field' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { text: '#203d36', muted: '#6b7c76', danger: '#b84949', dangerBackground: '#fff0ee' } } },
+    '@/lib/groups-api': { joinGroup: () => { joins++; return pending; } },
+    '@/lib/group-form-validation': { normalizeInviteCode: (value: string) => value },
+    '@/lib/operation-lock': { createOperationLock },
+  });
+  try {
+    const initial = flatten(screen.render());
+    const submit = initial.find(node => node.type === 'button' && typeof node.props?.onPress === 'function');
+    const field = initial.find(node => node.type === 'text-field');
+    assert.ok(submit?.props?.onPress); assert.ok(field?.props?.onSubmitEditing);
+    (submit.props.onPress as () => void)();
+    (field.props.onSubmitEditing as () => void)();
+    assert.equal(joins, 1, 'all entry points must share the synchronous lock');
+    const during = flatten(screen.render()).find(node => node.type === 'text-field');
+    assert.equal(during?.props?.editable, false);
+    finishJoin({ group: { id: 'id', name: 'Group' } }); await setImmediate();
+    (flatten(screen.render()).find(node => node.type === 'text-field')?.props?.onSubmitEditing as () => void)();
+    assert.equal(joins, 2, 'the lock is released after the request settles');
+  } finally { screen.unmount(); }
+});
+
+it('clears a stale group save on blur without allowing its completion to clear a newer save', async () => {
+  const saves: (() => void)[] = [];
+  const screen = createFocusedScreen('app/(tabs)/groups/[id]/settings.tsx', {
+    'react-native': { ActivityIndicator: 'spinner', Pressable: 'pressable', StyleSheet: { create: (value: unknown) => value }, Text: 'text' },
+    '@/components/screen-layout': { ScreenLayout: 'layout' }, '@/components/ui/button': { Button: 'button' }, '@/components/ui/text-field': { TextField: 'text-field' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', text: '#203d36', muted: '#6b7c76', danger: '#b84949', dangerBackground: '#fff0ee' } } },
+    '@/lib/groups-api': { getGroup: async () => ({ id: 'group-1', name: 'Group', is_creator: true }), renameGroup: () => new Promise<void>(resolve => saves.push(resolve)) },
+    '@/lib/group-form-validation': { normalizeGroupName: (value: string) => value },
+  });
+  const submit = () => flatten(screen.render()).find(node => node.type === 'button' && typeof node.props?.loading === 'boolean' && typeof node.props?.onPress === 'function');
+  try {
+    screen.render(); await setImmediate();
+    (submit()?.props?.onPress as () => void)();
+    assert.equal(saves.length, 1);
+    screen.blur(); screen.refocus();
+    assert.equal(submit()?.props?.disabled, false, 'returning to the screen must release the old saving indicator');
+    (submit()?.props?.onPress as () => void)();
+    assert.equal(saves.length, 2);
+    saves[0](); await setImmediate();
+    assert.equal(submit()?.props?.disabled, true, 'an old operation must not unlock a newer save');
+    saves[1](); await setImmediate();
+    assert.equal(submit()?.props?.disabled, false);
+  } finally { screen.unmount(); }
 });
 
 it('keeps a newer chat history loading when an older request settles, then clears loading when delete invalidates history', async () => {

@@ -8,6 +8,7 @@ function createScreen() {
   let now = Date.parse('2026-11-17T12:00:00Z');
   let fail = false;
   let failGroups = false;
+  let failAvailabilityWrites = false;
   let cursor = 0;
   let dirty = false;
   let writes = 0;
@@ -93,11 +94,17 @@ function createScreen() {
   }, {
     React: react,
     fetch: async (url: string, init?: { method?: string; body?: string }) => {
-      if (init?.method === 'PUT') {
+      if (init?.method === 'PUT' || (init?.method === 'POST' && url.endsWith('/is-free/extend'))) {
         availabilityWrites++;
-        const body = JSON.parse(init.body ?? '{}') as { is_free: boolean };
-        user = { ...user, is_free: body.is_free, free_until: body.is_free ? user.free_until : null };
-        profileResult = Promise.resolve({ user });
+        if (failAvailabilityWrites) return { ok: false, status: 503, json: async () => ({}) };
+        if (init.method === 'PUT') {
+          const body = JSON.parse(init.body ?? '{}') as { is_free: boolean };
+          user = { ...user, is_free: body.is_free, free_until: body.is_free ? user.free_until : null };
+          profileResult = Promise.resolve({ user });
+        } else {
+          user = { ...user, is_free: true, free_until: new Date(now + 30 * 60_000).toISOString() };
+          profileResult = Promise.resolve({ user });
+        }
         return { ok: true, status: 200, json: async () => ({ is_free: user.is_free, free_until: user.free_until }) };
       }
       groupRequests += 1;
@@ -120,6 +127,7 @@ function createScreen() {
     advance: (milliseconds: number) => { now += milliseconds; },
     failAuth: () => { fail = true; },
     failGroupApi: () => { failGroups = true; },
+    failAvailabilityWrites: () => { failAvailabilityWrites = true; },
     deferNextGroups() {
       deferredGroups = new Promise(resolve => { resolveGroups = resolve; });
       return { resolve: (value: unknown = { groups: [] }) => { resolveGroups?.(value); deferredGroups = undefined; } };
@@ -133,6 +141,17 @@ function createScreen() {
       }
       const button = find((() => { cursor = 0; callbackCursor = 0; return screen.default(); })());
       assert.ok(button, 'availability button should be enabled after profile loads');
+      button.onPress();
+    },
+    extendAvailability() {
+      function find(node: unknown): { onPress(): void } | undefined {
+        if (!node || typeof node !== 'object') return;
+        const item = node as { type?: unknown; props?: { variant?: string; onPress?: () => void }; children?: unknown[] };
+        if (item.type === 'button' && item.props?.variant === 'outline' && item.props.onPress) return item.props as { onPress(): void };
+        return item.children?.map(find).find(Boolean);
+      }
+      const button = find((() => { cursor = 0; callbackCursor = 0; return screen.default(); })());
+      assert.ok(button, 'extension should be available for a finite active timer');
       button.onPress();
     },
     setAvailability: (values: { username?: string; is_free?: boolean; free_until?: string | null }) => {
@@ -222,6 +241,27 @@ it('does not restore an older profile availability after a newer successful togg
     assert.match(screen.render(), /\u3044\u307e\u3072\u307e\u3092ON/);
   } finally { screen.unmount(); }
 });
+
+for (const failedOperation of ['toggle', 'extend'] as const) {
+  it(`allows a refreshed availability deadline after a failed ${failedOperation} request`, async () => {
+    const screen = createScreen();
+    try {
+      screen.render(); await setImmediate();
+      const refreshStartedBeforeWrite = screen.deferProfiles();
+      screen.notifyAvailabilityChanged(); await setImmediate();
+      const notificationsBeforeWrite = screen.availabilityNotifications;
+      screen.failAvailabilityWrites();
+      if (failedOperation === 'toggle') screen.toggleAvailability();
+      else screen.extendAvailability();
+      for (let i = 0; i < 5; i++) await setImmediate();
+      const extendedDeadline = new Date(Date.parse('2026-11-17T12:00:00Z') + 30 * 60_000).toISOString();
+      refreshStartedBeforeWrite.resolve({ is_free: true, free_until: extendedDeadline });
+      await setImmediate();
+      assert.match(screen.render(), /30分/, 'the successful refresh must be allowed to publish the extended server deadline');
+      assert.equal(screen.availabilityNotifications, notificationsBeforeWrite, 'a failed write must not publish an additional change event');
+    } finally { screen.unmount(); }
+  });
+}
 
 it('refreshes the home timer after an availability event and unsubscribes when focus ends', async () => {
   const screen = createScreen();

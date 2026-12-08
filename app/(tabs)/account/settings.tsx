@@ -51,7 +51,7 @@ export default function AccountSettingsScreen() {
 
   return <>
     <ScreenLayout title="設定" contentStyle={styles.body}>
-      <Button title="‹ マイページに戻る" variant="outline" onPress={() => router.back()} style={styles.backButton} />
+      <Button title="‹ マイページに戻る" variant="outline" onPress={() => router.replace('/account')} style={styles.backButton} />
       <Text style={styles.section}>アカウント</Text>
       <View style={styles.accountCard}><Text style={styles.label}>メールアドレス</Text><Text numberOfLines={2} style={styles.email}>{email || '読み込み中'}</Text></View>
       <Text style={styles.section}>通知</Text>

@@ -14,7 +14,7 @@ it('uses a unique version for every Supabase migration', () => {
   assert.equal(new Set(versions).size, versions.length, 'Supabase migration versions must not collide');
 });
 
-const roomId = '11111111-1111-4111-8111-111111111111';
+const roomId = 'a1b2c3d4-e5f6-4789-8abc-def012345678';
 describe('Group API authorization and contracts', () => {
   let server: Server;
   let base: string;
@@ -131,11 +131,13 @@ describe('Group API authorization and contracts', () => {
   it('normalizes uppercase group UUIDs before membership and metadata checks', async () => {
     const uppercase = roomId.toUpperCase();
     let membershipRoom = '';
+    let detailsRoom = '';
     deps.isMember = async (_user, room) => { membershipRoom = room; return true; };
-    deps.getDetails = async (_user, room) => ({ id: room, name: 'Friends', isCreator: true });
+    deps.getDetails = async (_user, room) => { detailsRoom = room; return { id: room, name: 'Friends', isCreator: true }; };
     const response = await request(`/${uppercase}`);
     assert.equal(response.status, 200);
     assert.equal(membershipRoom, roomId);
+    assert.equal(detailsRoom, roomId);
     assert.deepEqual(await response.json(), { id: roomId, name: 'Friends', is_creator: true });
   });
   it('propagates transactional rename authorization from the transactional RPC', async () => {

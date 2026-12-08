@@ -60,7 +60,7 @@ it('rejects notification settings returned across a logout/session revision', as
 });
 
 it('returns from account settings to the account page using the shared outline button', () => {
-  let backCalls = 0;
+  let destinations: unknown[] = [];
   const react = {
     Fragment: 'fragment',
     createElement: (type: unknown, props: unknown, ...children: unknown[]) => ({ type, props, children }),
@@ -69,7 +69,7 @@ it('returns from account settings to the account page using the shared outline b
   };
   const screen = loadSource<{ default(): unknown }>('app/(tabs)/account/settings.tsx', {
     react,
-    'expo-router': { useRouter: () => ({ back: () => { backCalls++; } }) },
+    'expo-router': { useRouter: () => ({ back() {}, replace: (destination: unknown) => { destinations.push(destination); } }) },
     'react-native': { ActivityIndicator: 'spinner', Modal: 'modal', StyleSheet: { create: (styles: unknown) => styles }, Text: 'text', View: 'view' },
     '@/components/screen-layout': { ScreenLayout: 'screen-layout' },
     '@/components/ui/button': { Button: 'common-button' },
@@ -92,5 +92,5 @@ it('returns from account settings to the account page using the shared outline b
   assert.ok(back, 'the screen should render a shared Button for the back route');
   assert.equal(back.variant, 'outline');
   back.onPress();
-  assert.equal(backCalls, 1);
+  assert.deepEqual(destinations, ['/account']);
 });

@@ -97,7 +97,6 @@ export default function HomeScreen() {
     if (!supabase || isSaving) return;
     const revision = logoutFlow.revision();
     const isCurrent = () => revision === logoutFlow.revision();
-    availabilityRevision.current += 1;
     setIsSaving(true);
     setError(null);
     try {
@@ -129,7 +128,6 @@ export default function HomeScreen() {
     if (!supabase || isSaving) return;
     const revision = logoutFlow.revision();
     const isCurrent = () => revision === logoutFlow.revision();
-    availabilityRevision.current += 1;
     setIsSaving(true);
     setError(null);
     try {

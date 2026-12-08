@@ -17,6 +17,7 @@ export default function GroupDetailScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const retainedMembers = useRef<GroupMember[]>([]);
   const expiryTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const requestGeneration = useRef(0);
   const focused = useRef(false);
@@ -26,6 +27,16 @@ export default function GroupDetailScreen() {
     expiryTimers.current = [];
   }, []);
 
+  const scheduleExpiryTimers = useCallback((currentMembers: GroupMember[], clock: number) => {
+    clearExpiryTimers();
+    for (const member of currentMembers) {
+      const deadline = member.free_until ? Date.parse(member.free_until) : NaN;
+      if (member.is_free && Number.isFinite(deadline) && deadline > clock) {
+        expiryTimers.current.push(setTimeout(() => setNow(Date.now()), deadline - clock));
+      }
+    }
+  }, [clearExpiryTimers]);
+
   const load = useCallback(async (active: () => boolean) => {
     const requestId = ++requestGeneration.current;
     const current = () => active() && requestGeneration.current === requestId;
@@ -33,24 +44,24 @@ export default function GroupDetailScreen() {
     try {
       const [details, result] = await Promise.all([getGroup(id), getGroupMembers(id)]);
       if (current()) {
-        clearExpiryTimers();
-        setGroup(details); setMembers(result.members); setNow(Date.now()); setError(null);
         const clock = Date.now();
-        for (const member of result.members) {
-          const deadline = member.free_until ? Date.parse(member.free_until) : NaN;
-          if (member.is_free && Number.isFinite(deadline) && deadline > clock) {
-            expiryTimers.current.push(setTimeout(() => setNow(Date.now()), deadline - clock));
-          }
-        }
+        retainedMembers.current = result.members;
+        setGroup(details); setMembers(result.members); setNow(clock); setError(null);
+        scheduleExpiryTimers(result.members, clock);
       }
     } catch (reason) { if (current()) setError(reason instanceof Error ? reason.message : 'グループを取得できませんでした。'); }
     finally { if (current()) setLoading(false); }
-  }, [clearExpiryTimers, id]);
+  }, [id, scheduleExpiryTimers]);
 
   useFocusEffect(useCallback(() => {
-    let mounted = true; focused.current = true; setLoading(true); void load(() => mounted);
+    let mounted = true;
+    focused.current = true;
+    const clock = Date.now();
+    setNow(clock);
+    scheduleExpiryTimers(retainedMembers.current, clock);
+    setLoading(true); void load(() => mounted);
     return () => { mounted = false; focused.current = false; requestGeneration.current += 1; clearExpiryTimers(); };
-  }, [clearExpiryTimers, load]));
+  }, [clearExpiryTimers, load, scheduleExpiryTimers]));
 
   return <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
     <ScrollView contentContainerStyle={styles.scroll}>
