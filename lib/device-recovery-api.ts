@@ -6,6 +6,12 @@ import type { ManagedDeviceApi } from './managed-logout';
 import { jwtSessionId } from './session-identity';
 import { normalizeApiBase } from './api-base';
 
+// The same dependency-free CommonJS policy is consumed by app.config at build time.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { isAllowedMobileApi } = require('./api-transport-policy.cjs') as {
+    isAllowedMobileApi(raw: string, environment: string): boolean;
+};
+
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 const uuidPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
@@ -33,20 +39,18 @@ function randomNonce() {
     return output;
 }
 
-export function createDeviceRecoveryApi(apiUrl: string | undefined, supabaseUrl: string | undefined): ManagedDeviceApi {
+export function createDeviceRecoveryApi(apiUrl: string | undefined, supabaseUrl: string | undefined,
+    environment?: string): ManagedDeviceApi {
     const issuer = () => new URL('/auth/v1', supabaseUrl).href;
     let enrolled: string | undefined;
-    function endpoint(hasBearer: boolean) {
-        const base = new URL(normalizeApiBase(apiUrl) ?? '');
-        const localDevelopmentHttp = base.protocol === 'http:' && !hasBearer && __DEV__
-            && ['localhost', '127.0.0.1', '10.0.2.2'].includes(base.hostname);
-        if (base.protocol !== 'https:' && !localDevelopmentHttp) {
+    function endpoint() {
+        if (!apiUrl || !environment || !isAllowedMobileApi(apiUrl, environment)) {
             throw new Error('Secure device recovery API required');
         }
-        return base;
+        return new URL(normalizeApiBase(apiUrl)!);
     }
     async function post(action: string, body: Record<string, unknown>, accessToken?: string) {
-        const base = endpoint(Boolean(accessToken));
+        const base = endpoint();
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 12_000);
         try {
@@ -63,7 +67,7 @@ export function createDeviceRecoveryApi(apiUrl: string | undefined, supabaseUrl:
     }
 
     async function serverIssuedAt() {
-        const url = new URL(endpoint(false).href + '/health');
+        const url = new URL(endpoint().href + '/health');
         // A fresh URL and no-store on both sides prevent reusing cached clock samples.
         url.searchParams.set('clockNonce', randomNonce());
         const controller = new AbortController();
@@ -123,7 +127,7 @@ export function createDeviceRecoveryApi(apiUrl: string | undefined, supabaseUrl:
     }
 
     return {
-        validateConfiguration() { endpoint(true); issuer(); },
+        validateConfiguration() { endpoint(); issuer(); },
         async identity(create) {
             if (!apiUrl || !supabaseUrl) throw new Error('Device recovery API is not configured');
             if (Platform.OS !== 'ios' && Platform.OS !== 'android') return null;

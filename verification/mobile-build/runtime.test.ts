@@ -17,11 +17,42 @@ const wrongEnv = { EXPO_PUBLIC_SUPABASE_URL: 'https://ogfsjaisbhyeogsubtdr.supab
 test('native Supabase consumes the shared validated settings instead of per-file public variables', () => {
   let used: unknown[] = [];
   loadSource('lib/supabase.ts', {
-    '@supabase/supabase-js': { createClient: (...args: unknown[]) => { used = args; return {}; } },
-    './auth-storage': {}, './native-environment': { nativeEnvironment: settings },
+    './supabase-client': { createSupabaseClient: (...args: unknown[]) => { used = args; return {}; } },
+    './auth-storage': { __esModule: true, default: 'native-storage' },
+    './native-environment': { nativeEnvironment: { ...settings, environment: 'development' } },
   }, { process: { env: wrongEnv } });
   assert.equal(used[0], settings.supabaseUrl);
   assert.equal(used[1], settings.supabaseAnonKey);
+  assert.equal(used[2], 'native-storage');
+});
+
+test('portable Supabase factory depends only on Supabase JS and injected storage', () => {
+  let clientArgs: unknown[] = [];
+  const storageAdapter = { getItem() {}, setItem() {}, removeItem() {} };
+  loadSource<{ createSupabaseClient(url: string, key: string, storage: typeof storageAdapter): unknown }>('lib/supabase-client.ts', {
+    '@supabase/supabase-js': { createClient: (...args: unknown[]) => { clientArgs = args; return {}; } },
+  }).createSupabaseClient('https://db.example.test', 'anon-key', storageAdapter);
+  assert.equal(clientArgs[0], 'https://db.example.test');
+  assert.equal(clientArgs[1], 'anon-key');
+  const options = clientArgs[2] as { auth: Record<string, unknown> };
+  assert.equal(options.auth.autoRefreshToken, false);
+  assert.equal(options.auth.persistSession, true);
+  assert.equal(options.auth.detectSessionInUrl, false);
+  assert.equal(options.auth.storage, storageAdapter);
+});
+
+test('native environment exposes its validated build target for transport policy', () => {
+  const { nativeEnvironment } = loadSource<{ nativeEnvironment: typeof settings & { environment?: string } }>(
+    'lib/native-environment.ts', {
+      'expo-constants': { __esModule: true, default: { expoConfig: { extra: manifest } } },
+    }, { process: { env: correctEnv } });
+  assert.equal(nativeEnvironment.environment, 'development');
+});
+
+test('session persistence integration imports a portable Supabase client factory', () => {
+  const source = readFileSync('integration/test-session-persistence.ts', 'utf8');
+  assert.match(source, /import\('\.\.\/lib\/supabase-client'\)/);
+  assert.match(source, /createSupabaseClient\(url, anonKey, window\.localStorage\)/);
 });
 
 test('native API normalization consumes the same validated origin', () => {
@@ -51,7 +82,7 @@ test('invalid native configuration stops before creating a Supabase client', () 
   let calls = 0;
   const unavailable = { get nativeEnvironment() { throw new Error('Native environment mismatch'); } };
   assert.throws(() => loadSource('lib/supabase.ts', {
-    '@supabase/supabase-js': { createClient: () => { calls++; } },
+    './supabase-client': { createSupabaseClient: () => { calls++; } },
     './auth-storage': {}, './native-environment': unavailable,
   }, { process: { env: wrongEnv } }), /Native environment/);
   assert.equal(calls, 0);
@@ -60,7 +91,7 @@ test('invalid native configuration stops before creating a Supabase client', () 
 function loadApp(extra: unknown, publicEnv: Record<string, string | undefined>) {
   let clientCalls = 0;
   const module = loadSource<{ supabase: unknown }>('lib/supabase.ts', {
-    '@supabase/supabase-js': { createClient: () => { clientCalls++; return {}; } },
+    './supabase-client': { createSupabaseClient: () => { clientCalls++; return {}; } },
     './auth-storage': {},
     './native-environment': { get nativeEnvironment() {
       return loadSource<{ nativeEnvironment: typeof settings }>('lib/native-environment.ts', {
@@ -110,6 +141,7 @@ function transformedNative(isDev: boolean, values: typeof correctEnv) {
   runInNewContext(compiled, { exports, require(name: string) {
     if (name === 'expo-constants') return { expoConfig: { extra: manifest } };
     if (name === 'expo/virtual/env') return { env: values };
+    if (name === './api-transport-policy.cjs') return testRequire(resolve('lib/api-transport-policy.cjs'));
     throw new Error('Unexpected runtime import: ' + name);
   } });
   return exports.nativeEnvironment!;

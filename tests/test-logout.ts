@@ -272,7 +272,7 @@ test('production adapter uses JWT only for begin and exact HTTP fields for recov
     let initializationCalls = 0;
     let lookupResult: unknown = null;
     const { createDeviceRecoveryApi } = loadSource<{
-        createDeviceRecoveryApi(api: string, auth: string): ManagedDeviceApi;
+        createDeviceRecoveryApi(api: string, auth: string, environment?: string): ManagedDeviceApi;
     }>('lib/device-recovery-api.ts', {
         'expo-modules-core': { uuid: { v4: randomUUID } },
         'react-native': { Platform: { OS: 'android' } },
@@ -296,7 +296,7 @@ test('production adapter uses JWT only for begin and exact HTTP fields for recov
                 { result: url.endsWith('/lookup') ? lookupResult : { status: 'confirmed', recoveryId } } };
         },
     });
-    const api = createDeviceRecoveryApi('https://express.example.test', 'https://auth.example.test');
+    const api = createDeviceRecoveryApi('https://192.168.42.10', 'https://auth.example.test', 'development');
     assert.equal(await api.identity(false), null);
     assert.equal(initializationCalls, 0);
     assert.equal(await api.identity(true), id);
@@ -320,13 +320,73 @@ test('production adapter uses JWT only for begin and exact HTTP fields for recov
     await assert.rejects(api.lookupRegistration(session, id, '2', id), /Invalid push registration lookup/);
     lookupResult = { registered: false, generation: '1', reason: 'unrecognized' };
     await assert.rejects(api.lookupRegistration(session, id, '1', id), /Invalid push registration lookup/);
-    const devApi = createDeviceRecoveryApi('http://10.0.2.2:3000', 'https://auth.example.test');
+    const devApi = createDeviceRecoveryApi('http://10.0.2.2:3000', 'https://auth.example.test', 'development');
     const beforeHttp = requests.length;
-    await assert.rejects(devApi.begin(session, { installationId: id, sessionId: id, userId: id,
-        operationId: id, generation: '1' }), /Secure device recovery API required/);
-    assert.equal(requests.length, beforeHttp);
+    assert.equal(await devApi.begin(session, { installationId: id, sessionId: id, userId: id,
+        operationId: id, generation: '1' }), recoveryId);
+    assert.equal(requests.length, beforeHttp + 2);
     assert.equal((await devApi.recovery(id, 'confirm', recoveryId)).status, 'confirmed');
-    assert.ok(requests.slice(beforeHttp).every(r => !r.headers.authorization));
+    assert.ok(requests.slice(beforeHttp, beforeHttp + 2).every(r => r.headers.authorization === 'Bearer ' + session.access_token));
+    assert.ok(requests.slice(beforeHttp + 2).every(r => !r.headers.authorization));
+});
+
+test('development native recovery allows only explicitly targeted private LAN HTTP and retains signed bearer requests', async () => {
+    const id = '03000000-0000-0000-0000-000000000003';
+    const recoveryId = '04000000-0000-0000-0000-000000000004';
+    const session = { user: { id }, access_token: sessionToken(id) };
+    const requests: { url: string; headers: Record<string, string> }[] = [];
+    const proofs: Record<string, string>[] = [];
+    type ApiFactory = (apiUrl: string, supabaseUrl: string, environment?: string) => ManagedDeviceApi;
+    const { createDeviceRecoveryApi } = loadSource<{ createDeviceRecoveryApi: ApiFactory }>('lib/device-recovery-api.ts', {
+        'expo-modules-core': { uuid: { v4: randomUUID } },
+        'react-native': { Platform: { OS: 'android' } },
+        './session-identity': { jwtSessionId },
+        '../modules/device-key': {
+            async signDeviceProof(input: Record<string, string>) {
+                proofs.push(input); return { status: 'ready', signature: 'test' };
+            },
+        },
+    }, {
+        URL, AbortController, setTimeout, clearTimeout, __DEV__: true,
+        fetch: async (url: string, init: { headers: Record<string, string> }) => {
+            requests.push({ url, headers: init.headers });
+            return { status: 200, json: async () => url.endsWith('/challenge')
+                ? { nonce: 'A'.repeat(43) } : { result: { recoveryId } } };
+        },
+    });
+
+    const devApi = createDeviceRecoveryApi('http://192.168.42.10:3000', 'https://auth.example.test', 'development');
+    assert.doesNotThrow(() => devApi.validateConfiguration());
+    assert.equal(await devApi.begin(session, { installationId: id, sessionId: id, userId: id,
+        operationId: id, generation: '1' }), recoveryId);
+    assert.equal(requests.length, 2);
+    assert.ok(requests.every(request => request.headers.authorization === 'Bearer ' + session.access_token));
+    assert.deepEqual(proofs.map(proof => proof.action), ['challenge', 'begin_logout']);
+    assert.ok(proofs.every(proof => proof.sessionId === id && proof.userId === id));
+
+    for (const [url, target] of [
+        ['http://192.168.42.10:3000', 'preview'],
+        ['http://192.168.42.10:3000', 'production'],
+        ['http://127.0.0.1:3000', 'development'],
+        ['http://192.168.999.1:3000', 'development'],
+        ['http://8.8.8.8:3000', 'development'],
+    ] as const) {
+        const { createDeviceRecoveryApi: factory } = loadSource<{ createDeviceRecoveryApi: ApiFactory }>(
+            'lib/device-recovery-api.ts', {
+                'expo-modules-core': { uuid: { v4: randomUUID } },
+                'react-native': { Platform: { OS: 'android' } },
+                './session-identity': { jwtSessionId },
+            }, { URL, __DEV__: true });
+        assert.throws(() => factory(url, 'https://auth.example.test', target).validateConfiguration(),
+            /Secure device recovery API required/);
+    }
+    const developmentRelease = loadSource<{ createDeviceRecoveryApi: ApiFactory }>('lib/device-recovery-api.ts', {
+        'expo-modules-core': { uuid: { v4: randomUUID } },
+        'react-native': { Platform: { OS: 'android' } },
+        './session-identity': { jwtSessionId },
+    }, { URL, __DEV__: false });
+    assert.doesNotThrow(() => developmentRelease.createDeviceRecoveryApi(
+        'http://192.168.42.10:3000', 'https://auth.example.test', 'development').validateConfiguration());
 });
 
 test('getCurrentSession distinguishes missing setup from an existing logout block', async () => {
@@ -762,7 +822,7 @@ test('review45 rejects an insecure authenticated endpoint before Auth even with 
             'expo-modules-core': { uuid: { v4: randomUUID } }, 'react-native': { Platform: { OS: 'android' } },
             './session-identity': { jwtSessionId },
         }, { URL, __DEV__: true });
-    assert.doesNotThrow(() => createDeviceRecoveryApi('https://express.example.test', 'https://auth.example.test').validateConfiguration());
+    assert.doesNotThrow(() => createDeviceRecoveryApi('https://192.168.42.10', 'https://auth.example.test', 'development').validateConfiguration());
     for (const endpoint of ['http://10.0.2.2:3000', 'http://127.0.0.1:3000']) {
         const { api, restart, replaceSession } = managedFixture();
         // Use the production configuration validator with no network/native calls.
@@ -903,7 +963,7 @@ test('review58 recovery uses fresh server time regardless of phone skew and fail
                     ? { nonce: 'A'.repeat(43) } : { result: { recoveryId: id, status: 'cleared' } } };
             },
         });
-        const api = createDeviceRecoveryApi('https://express.example.test', 'https://auth.example.test');
+        const api = createDeviceRecoveryApi('https://192.168.42.10', 'https://auth.example.test', 'development');
         for (const failure of ['network', 'status', 'missing', 'invalid', 'cached']) {
             mode = failure;
             await assert.rejects(api.recovery(id, 'ack', id));

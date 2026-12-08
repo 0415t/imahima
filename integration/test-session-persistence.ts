@@ -18,7 +18,7 @@ async function runSessionPersistenceTest() {
         },
     });
 
-    const { createSupabaseClient } = await import('../lib/supabase');
+    const { createSupabaseClient } = await import('../lib/supabase-client');
     const url = process.env.EXPO_PUBLIC_SUPABASE_URL;
     const anonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
     const email = process.env.TEST_EMAIL;
@@ -33,7 +33,7 @@ async function runSessionPersistenceTest() {
     }
 
     console.log('ログインしてセッションを保存します...');
-    const initialClient = createSupabaseClient(url, anonKey);
+    const initialClient = createSupabaseClient(url, anonKey, window.localStorage);
     const { data: signInData, error: signInError } = await initialClient.auth.signInWithPassword({
         email,
         password,
@@ -48,7 +48,7 @@ async function runSessionPersistenceTest() {
     }
 
     console.log('新しいクライアントで保存済みセッションを復元します...');
-    const restartedClient = createSupabaseClient(url, anonKey);
+    const restartedClient = createSupabaseClient(url, anonKey, window.localStorage);
     const { data: sessionData, error: sessionError } = await restartedClient.auth.getSession();
 
     if (sessionError) {

@@ -48,7 +48,8 @@ export const logoutFlow = createLogoutFlow({
     prefix,
     session,
     managed: createManagedLogout({
-        storage: authStorage, prefix, session, recoverySession, revoke, api: createDeviceRecoveryApi(apiUrl, project),
+        storage: authStorage, prefix, session, recoverySession, revoke,
+        api: createDeviceRecoveryApi(apiUrl, project, nativeEnvironment.environment),
         async clean(scope) {
             const current = await recoverySession();
             if (current) {
