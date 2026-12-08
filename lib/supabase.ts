@@ -1,8 +1,9 @@
+import { nativeEnvironment } from './native-environment';
 import { createClient } from '@supabase/supabase-js';
 import authStorage from './auth-storage';
 
-const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
-const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+const supabaseUrl = nativeEnvironment.supabaseUrl;
+const supabaseAnonKey = nativeEnvironment.supabaseAnonKey;
 
 export const hasSupabaseConfig = Boolean(supabaseUrl && supabaseAnonKey);
 

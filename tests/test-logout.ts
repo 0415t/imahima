@@ -353,6 +353,7 @@ test('logout recovery rechecks definitive refresh rejection and keeps other read
         let options!: Parameters<typeof createManagedLogout>[0] & { recoverySession?: () => Promise<LogoutSession | null> };
         let readsUsed = 0;
         loadSource('lib/logout.ts', {
+            './native-environment': { nativeEnvironment: { supabaseUrl: undefined } },
             '@supabase/supabase-js': { isAuthApiError, isAuthSessionMissingError },
             './auth-storage': {},
             './logout-flow': { createLogoutFlow() {} },

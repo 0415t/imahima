@@ -1,3 +1,4 @@
+import { nativeEnvironment } from './native-environment';
 import { isAuthApiError, isAuthSessionMissingError } from '@supabase/supabase-js';
 import authStorage from './auth-storage';
 import { createLogoutFlow } from './logout-flow';
@@ -7,7 +8,7 @@ import { createDeviceRecoveryApi } from './device-recovery-api';
 import { supabase } from './supabase';
 import { jwtSessionId } from './session-identity';
 
-const project = process.env.EXPO_PUBLIC_SUPABASE_URL;
+const project = nativeEnvironment.supabaseUrl;
 const apiUrl = apiBaseUrl();
 const prefix = 'imahima:' + project;
 

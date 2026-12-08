@@ -6,7 +6,7 @@
     "start": "expo start",
     "build:web": "expo export --platform web --output-dir dist",
     "server": "tsx server/index.ts",
-    "test": "node scripts/test-offline.mjs",
+    "test": "node --import tsx --test verification/mobile-build/config.test.cjs verification/mobile-build/runtime.test.ts && node scripts/test-offline.mjs",
     "test:db": "node scripts/test-db.mjs",
     "test:signup": "node --import tsx --test --test-reporter=tap tests/test-signup-display-name-integration.mjs",
     "test:login": "node --import tsx --test tests/test-device-verifier-integration.mjs",
@@ -22,7 +22,8 @@
     "lint": "node scripts/lint.mjs",
     "typecheck": "tsc --noEmit",
     "test:integration:extend": "node --env-file=.env.test --import tsx integration/test-extend-integration.ts",
-    "test:integration:free-end": "node --test tests/test-chat-push-integration.mjs"
+    "test:integration:free-end": "node --test tests/test-chat-push-integration.mjs",
+    "test:mobile-config": "node --import tsx --test verification/mobile-build/config.test.cjs verification/mobile-build/runtime.test.ts"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.0.3",
