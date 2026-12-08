@@ -8,6 +8,7 @@ import { TextField } from '@/components/ui/text-field';
 import { DesignTokens } from '@/constants/design-tokens';
 import { getGroup, renameGroup } from '@/lib/groups-api';
 import { normalizeGroupName } from '@/lib/group-form-validation';
+import { getSharedOperationLock } from '@/lib/operation-lock';
 
 export default function GroupSettingsScreen() {
   const router = useRouter();
@@ -18,31 +19,33 @@ export default function GroupSettingsScreen() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const screenGeneration = useRef(0);
-  const saveOperation = useRef(0);
+  const saveLock = useRef(getSharedOperationLock(`group-rename:${id}`)).current;
 
   useFocusEffect(useCallback(() => {
     const generation = ++screenGeneration.current;
     let active = true;
+    const unsubscribe = saveLock.subscribe(() => { if (active) setSaving(saveLock.isLocked()); });
+    setSaving(saveLock.isLocked());
     void getGroup(id).then(group => { if (active && screenGeneration.current === generation) { setName(group.name); setIsCreator(group.is_creator); } })
       .catch(reason => { if (active) setError(reason instanceof Error ? reason.message : 'グループ設定を取得できませんでした。'); })
       .finally(() => { if (active) setLoading(false); });
     return () => {
       active = false;
       screenGeneration.current += 1;
-      saveOperation.current += 1;
+      unsubscribe();
       setSaving(false);
     };
-  }, [id]));
+  }, [id, saveLock]));
 
   async function save() {
     let value: string;
     try { value = normalizeGroupName(name); } catch (reason) { setError(reason instanceof Error ? reason.message : 'グループ名を確認してください。'); return; }
+    if (!saveLock.acquire()) return;
     const generation = screenGeneration.current;
-    const operation = ++saveOperation.current;
-    setSaving(true); setError(null);
+    setError(null);
     try { await renameGroup(id, value); if (screenGeneration.current === generation) router.replace({ pathname: '/groups/[id]', params: { id, name: value } }); }
     catch (reason) { if (screenGeneration.current === generation) setError(reason instanceof Error ? reason.message : 'グループ名を変更できませんでした。'); }
-    finally { if (saveOperation.current === operation) setSaving(false); }
+    finally { saveLock.release(); }
   }
 
   return <ScreenLayout title="グループ設定" contentStyle={styles.body}>
