@@ -48,7 +48,11 @@ function configureMobileBuild(config, env) {
     'EXPO_PUBLIC_API_URL');
     return {
         ...config,
-        extra: { ...config.extra, mobileEnvironment: target },
+        extra: { ...config.extra, mobileEnvironment: target, mobileBuildSettings: {
+            supabaseUrl: env.EXPO_PUBLIC_SUPABASE_URL,
+            supabaseAnonKey: env.EXPO_PUBLIC_SUPABASE_ANON_KEY,
+            apiUrl: env.EXPO_PUBLIC_API_URL,
+        } },
         plugins: [...(config.plugins ?? []), ['./plugins/with-development-lan.cjs', { enabled: target === 'development' }]],
     };
 }

@@ -105,3 +105,16 @@ test('registered Expo mods resolve native LAN policy in memory without generatin
     assert.equal(result._internal.modResults.ios.infoPlist.NSAppTransportSecurity.NSAllowsLocalNetworking, target === 'development');
   }
 });
+
+test('native manifest records exactly the public settings validated by app config', () => {
+  for (const target of ['development', 'preview', 'production']) {
+    const env = fixture(target);
+    const result = resolve(env);
+    assert.deepEqual(result.extra.mobileBuildSettings, {
+      supabaseUrl: env.EXPO_PUBLIC_SUPABASE_URL,
+      supabaseAnonKey: env.EXPO_PUBLIC_SUPABASE_ANON_KEY,
+      apiUrl: env.EXPO_PUBLIC_API_URL,
+    });
+  }
+  assert.equal(resolve().extra.mobileBuildSettings, undefined);
+});

@@ -25,7 +25,9 @@ app.config.js validates explicit native targets. Missing values, unknown/mismatc
 
 Publishable sb_publishable_* keys are opaque: the guard cannot prove their project pairing. Legacy JWT keys must claim anon and the matching ref, but this is configuration checking, not cryptographic JWT verification. Obtain the correct public key from the selected project's settings. Secret/service-role keys must never be EXPO_PUBLIC_*.
 
-Unmarked local Web export keeps existing behavior. EAS builds/profile markers require an explicit target; they cannot silently fall back to unmarked mode. Plain local CLI commands must set IMAHIMA_APP_ENV=development via the selected .env.local. This guard is a build configuration safeguard, not runtime attestation of a development bundle supplied by Metro.
+Unmarked local Web export keeps existing behavior. EAS builds/profile markers require an explicit target; they cannot silently fall back to unmarked mode. Plain local CLI commands must set IMAHIMA_APP_ENV=development via the selected .env.local. The build guard alone cannot bind app-config evaluation to Metro's later values. Marked native configs now record only the three validated PUBLIC client values in extra.mobileBuildSettings. lib/native-environment.ts compares that snapshot with the bundle's public values before creating a Supabase client or using an API origin. Supabase, API normalization and logout storage/recovery issuer share its frozen result; no independent native reads remain. Missing metadata/values or any mismatch throws a value-free error without a raw-env fallback. Web's platform-specific clients keep their existing behavior.
+
+SDK57's installed Babel plugin references expo/virtual/env in development and inlines literals in release. Both paths are covered with the real installed transform in offline tests. After changing local settings, reload the app with a refreshed manifest/bundle; stale combinations deliberately stop. This is configuration consistency checking, not native-binary environment attestation: Constants.expoConfig can come from Metro or an update, and manifest plus bundle are not independent cryptographic trust anchors. A consistently changed manifest/bundle still relies on app.config.js validation and trusted build/development operators. Arbitrary malicious code/config, opaque key/project pairing, and actual server identity are outside this check. Do not interpret it as authorization to connect a production binary to a development server.
 
 ## External EAS changes: pending, NOT executed
 
@@ -65,7 +67,14 @@ Do not open Public profile, router port forwarding or a public API tunnel. Remov
 
 plugins/with-development-lan.cjs is applied only for explicit native targets. Development permits Android cleartext and sets iOS NSAllowsLocalNetworking plus NSLocalNetworkUsageDescription. NSAllowsArbitraryLoads remains false. Preview/production set Android cleartext=false, iOS local networking=false and remove the development usage text/ATS exception domains, including stale inputs. No custom certificate trust bypass is introduced. The plugin owns the complete ATS policy; future legitimate exceptions require reviewing this policy, not silently appending a second plugin.
 
-ATS and iOS local-network privacy consent are separate. Accept the local network prompt for the development app; if denied, review Settings > Privacy & Security > Local Network. Numeric IPv4 access does not require Bonjour discovery entries. Check current iOS behavior on the real device; JS/plugin tests do not establish generated binary behavior. Android emulator reachability is not evidence for physical devices. A development HTTP path carries session-bearing API traffic without TLS, so keep it on the approved trusted LAN with synthetic accounts.
+ATS and iOS local-network privacy consent are separate. Accept the local network prompt for the development app; if denied, review Settings > Privacy & Security > Local Network. Numeric IPv4 access does not require Bonjour discovery entries. iOS LAN access remains UNVERIFIED on physical devices. After frontend completion and separate build/device approval, verify only:
+
+- The generated Development Build Info.plist/ATS contains the intended local-networking entries and no arbitrary-load exception; check numeric private IPv4 HTTP on each supported iOS version (including iOS17+). Do not assume the flag alone proves transport permission.
+- Local Network consent on first launch, denial, and re-enabling in Settings; both API :3000 and the actual Metro port must be reachable on the same LAN.
+- Cold launch/full reload with matching settings succeeds; stale manifest/bundle combinations stop before auth/API calls, without displaying keys or URLs.
+- Preview/production generated settings contain no development exceptions. Device testing must confirm the intended restriction rather than infer it from JavaScript tests.
+
+JS/plugin/Babel tests do not establish generated binary or OS behavior. Android emulator reachability is not evidence for physical devices. A development HTTP path carries session-bearing API traffic without TLS, so keep it on the approved trusted LAN with synthetic accounts.
 
 ## Development native authentication: pending DB/operator work
 
@@ -136,7 +145,7 @@ Phase 2 gates: DEV schema/roles/TLS verified; both native modules compile; manag
 
 ## Offline verification and PR #81 integration
 
-npm test runs verification/mobile-build/config.test.cjs and the unchanged existing offline runner. npm run test:mobile-config runs only the new config tests. npm run typecheck and npm run lint check the independent tree. These commands do not prove real DB/native/signing/network/Push behavior. No native build, Web export, DB test or device test is required/executed in Phase 1.
+npm test runs verification/mobile-build/config.test.cjs and the unchanged existing offline runner. npm run test:mobile-config runs the config and native runtime/Metro-transform tests. npm run typecheck and npm run lint check the independent tree. These commands do not prove real DB/native/signing/network/Push behavior. No native build, Web export, DB test or device test is required/executed in Phase 1.
 
 No files modified here overlap the inspected 46-file PR #81 set. package.json changes only test scripts; package-lock/dependencies unchanged. Recheck the PR file list before integration, and retain the new test script when combining its test-runner changes. Do not merge/cherry-pick PR work into the original checkout during this phase. Final frontend/native E2E waits for PR #81 completion.
 
