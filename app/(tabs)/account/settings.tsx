@@ -8,6 +8,9 @@ import { Switch } from '@/components/ui/switch';
 import { DesignTokens } from '@/constants/design-tokens';
 import { getAccountProfile, getNotificationSettings, updateNotificationSetting, type NotificationSettings } from '@/lib/account-api';
 import { logoutFlow } from '@/lib/logout';
+import { getSharedOperationLock } from '@/lib/operation-lock';
+
+const notificationSettingsLock = getSharedOperationLock('account:notification-settings');
 
 const options: { key: keyof NotificationSettings; label: string }[] = [
   { key: 'member_free', label: '暇ON通知' },
@@ -20,10 +23,15 @@ export default function AccountSettingsScreen() {
   const [email, setEmail] = useState('');
   const [settings, setSettings] = useState<NotificationSettings | null>(null);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  const [saving, setSaving] = useState(notificationSettingsLock.isLocked());
   const [showLogout, setShowLogout] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
+
+  useEffect(() => {
+    const unsubscribe = notificationSettingsLock.subscribe(() => setSaving(notificationSettingsLock.isLocked()));
+    return () => { unsubscribe(); };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -35,18 +43,22 @@ export default function AccountSettingsScreen() {
   }, [reload]);
 
   async function toggle(key: keyof NotificationSettings) {
-    if (!settings || saving) return;
+    if (!settings || !notificationSettingsLock.acquire()) return;
     setSaving(true); setError(null);
     try { setSettings(await updateNotificationSetting(key, !settings[key])); }
     catch (reason) { setError(reason instanceof Error ? reason.message : '通知設定を更新できませんでした。'); }
-    finally { setSaving(false); }
+    finally { notificationSettingsLock.release(); setSaving(notificationSettingsLock.isLocked()); }
   }
 
   async function signOut() {
+    if (!notificationSettingsLock.acquire()) return;
     setSaving(true); setError(null);
-    const result = await logoutFlow.signOut();
-    if (result.error) { setError('ログアウトを完了できませんでした。再試行してください。'); setSaving(false); }
-    else setShowLogout(false);
+    try {
+      const result = await logoutFlow.signOut();
+      if (result.error) setError('ログアウトを完了できませんでした。再試行してください。');
+      else setShowLogout(false);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'ログアウトを完了できませんでした。再試行してください。'); }
+    finally { notificationSettingsLock.release(); setSaving(notificationSettingsLock.isLocked()); }
   }
 
   return <>

@@ -11,9 +11,17 @@ const message = (id: string, roomSeq: string, body: string | null): ChatMessage 
 it('merges event state updates by message id and sorts using sequence values', () => {
   const result = mergeMessageStates(
     [message('new', '9007199254740993', 'new'), message('old', '2', 'old')],
-    [message('new', '9007199254740993', null), message('later', '9007199254740994', 'later')],
+    [{ ...message('new', '9007199254740993', null), last_event_seq: '9007199254740994', deleted_at: '2026-12-08T03:05:00.000Z' }, message('later', '9007199254740994', 'later')],
   );
   assert.deepEqual(result.map(item => [item.id, item.body]), [['old', 'old'], ['new', null], ['later', 'later']]);
+});
+
+it('does not let an older message state replace a newer deletion, but applies newer events', () => {
+  const visible = { ...message('m1', '1', 'hello'), last_event_seq: '71' };
+  const deleted = { ...message('m1', '1', null), last_event_seq: '72', deleted_at: '2026-12-08T03:05:00.000Z' };
+  const stale = { ...message('m1', '1', 'hello'), last_event_seq: '71' };
+  assert.equal(mergeMessageStates([deleted], [stale])[0].body, null);
+  assert.equal(mergeMessageStates([visible], [deleted])[0].deleted_at, deleted.deleted_at);
 });
 
 it('formats message time using the local clock', () => {
@@ -119,7 +127,7 @@ it('invalidates event responses already in flight when a delete succeeds', async
   });
 
   state.invalidateSyncRequests();
-  messages = mergeMessageStates(messages, [message('m1', '1', null)]);
+  messages = mergeMessageStates(messages, [{ ...message('m1', '1', null), last_event_seq: '22', deleted_at: '2026-12-08T03:05:00.000Z' }]);
   resolveEvents({ sequence: '21', hasMore: false, value: [message('m1', '1', 'stale body')] });
 
   assert.equal(await oldSync, false);
@@ -156,7 +164,7 @@ it('commits accepted events synchronously before advancing the cursor and preser
   assert.equal(state.eventSequence(), '21');
 
   state.invalidateSyncRequests();
-  messagesRef = mergeMessageStates(messagesRef, [message('m1', '1', null)]);
+  messagesRef = mergeMessageStates(messagesRef, [{ ...message('m1', '1', null), last_event_seq: '22', deleted_at: '2026-12-08T03:05:00.000Z' }]);
   queuedSnapshots.push(messagesRef);
   let rendered: ChatMessage[] = [];
   for (const snapshot of queuedSnapshots) rendered = snapshot;
@@ -181,7 +189,7 @@ it('drops an older history response after delete and keeps event polling enabled
 
   state.invalidateHistoryRequests();
   state.invalidateSyncRequests();
-  messages = mergeMessageStates(messages, [message('m1', '1', null)]);
+  messages = mergeMessageStates(messages, [{ ...message('m1', '1', null), last_event_seq: '22', deleted_at: '2026-12-08T03:05:00.000Z' }]);
   resolveHistory({ sequence: '21', value: [message('m1', '1', 'stale body')] });
 
   assert.equal(await reloadTask, false);

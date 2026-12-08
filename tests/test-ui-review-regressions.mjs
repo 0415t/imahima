@@ -81,9 +81,19 @@ function loadSignIn() {
 function loadTimerSettings() {
   const states = [];
   let cursor = 0;
+  let callbackCursor = 0;
+  const callbacks = [];
+  const refs = [];
+  let focusCleanup;
+  let focusCallback;
   let resolveRequest;
   let rejectRequest;
   let replacements = 0;
+  let backs = 0;
+  let requestCount = 0;
+  let requestBody;
+  let revision = 0;
+  let focused = true;
   const react = {
     createElement,
     useState: initial => {
@@ -91,22 +101,177 @@ function loadTimerSettings() {
       if (!(index in states)) states[index] = initial;
       return [states[index], next => { states[index] = typeof next === 'function' ? next(states[index]) : next; }];
     },
+    useRef: initial => { const index = cursor++; return refs[index] ??= { current: initial }; },
+    useCallback: (fn, deps) => {
+      const index = callbackCursor++;
+      const previous = callbacks[index];
+      if (!previous || previous.deps.length !== deps.length || deps.some((value, key) => !Object.is(value, previous.deps[key]))) callbacks[index] = { deps, value: fn };
+      return callbacks[index].value;
+    },
   };
   const screen = loadSource('app/(tabs)/timer-settings.tsx', {
     react,
-    'expo-router': { useRouter: () => ({ back() {}, replace() { replacements++; } }) },
+    'expo-router': { useRouter: () => ({ back() { backs++; }, replace() { replacements++; } }), useFocusEffect: callback => {
+      if (focusCallback !== callback) { focusCleanup?.(); focusCallback = callback; focusCleanup = callback(); }
+    } },
     'react-native': { Pressable: 'pressable', ScrollView: 'scroll', StyleSheet: { create: styles => styles }, Text: 'text', View: 'view' },
     'react-native-safe-area-context': { SafeAreaView: 'safe-area' },
-    '@/components/ui/button': { Button: 'button' }, '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', surface: '#fff', text: '#203d36', muted: '#6b7c76', secondary: '#e3f5e9', border: '#dfe7df', danger: '#b84949', dangerBackground: '#fff0ee' }, sizes: {} } },
-    '@/lib/api-url': { apiBaseUrl: () => 'http://localhost:3000/api' }, '@/lib/logout': { logoutFlow: { canUseSession: async () => true } },
+    '@/components/ui/button': { Button: 'button' }, '@/components/ui/text-field': { TextField: 'text-field' }, '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', surface: '#fff', text: '#203d36', muted: '#6b7c76', secondary: '#e3f5e9', border: '#dfe7df', danger: '#b84949', dangerBackground: '#fff0ee' }, sizes: {}, spacing: {}, radii: {}, typography: {} } },
+    '@/lib/api-url': { apiBaseUrl: () => 'http://localhost:3000/api' }, '@/lib/logout': { logoutFlow: { revision: () => revision, canUseSession: async () => true } },
     '@/lib/supabase': { supabase: { auth: { getSession: async () => ({ data: { session: { access_token: 'test' } } }) } } },
-  }, { React: react, fetch: () => new Promise((resolve, reject) => { resolveRequest = resolve; rejectRequest = reject; }) });
+    '@/lib/operation-lock': loadSource('lib/operation-lock.ts', {}),
+  }, { React: react, fetch: (_url, init) => { requestCount++; requestBody = init.body; return new Promise((resolve, reject) => { resolveRequest = resolve; rejectRequest = reject; }); } });
   return {
-    render() { cursor = 0; return screen.default(); },
+    render() { cursor = 0; callbackCursor = 0; return screen.default(); },
     fail() { rejectRequest(new Error('network')); },
     succeed() { resolveRequest({ ok: true }); },
     get replacements() { return replacements; },
+    get backs() { return backs; },
+    get requestCount() { return requestCount; },
+    get requestBody() { return requestBody; },
+    setRevision(value) { revision = value; },
+    blur() { focused = false; focusCleanup?.(); focusCallback = undefined; },
+    isFocused() { return focused; },
   };
+}
+
+function loadNotificationSettings() {
+  const states = [];
+  const refs = [];
+  let cursor = 0;
+  let effectCursor = 0;
+  const effectSlots = [];
+  const updates = [];
+  const react = {
+    createElement,
+    useState(initial) {
+      const index = cursor++;
+      if (!(index in states)) states[index] = initial;
+      return [states[index], next => { states[index] = typeof next === 'function' ? next(states[index]) : next; }];
+    },
+    useRef(initial) { const index = cursor++; return refs[index] ??= { current: initial }; },
+    useEffect(callback, deps = []) {
+      const index = effectCursor++;
+      const previous = effectSlots[index];
+      if (!previous || deps.length !== previous.deps.length || deps.some((value, key) => !Object.is(value, previous.deps[key]))) {
+        previous?.cleanup?.();
+        effectSlots[index] = { deps, cleanup: callback() };
+      }
+    },
+  };
+  const screen = loadSource('app/(tabs)/account/settings.tsx', {
+    react,
+    'expo-router': { useRouter: () => ({ replace() {}, push() {}, back() {} }) },
+    'react-native': { ActivityIndicator: 'spinner', Modal: 'modal', StyleSheet: { create: styles => styles }, Text: 'text', View: 'view' },
+    '@/components/screen-layout': { ScreenLayout: 'screen-layout' },
+    '@/components/ui/button': { Button: 'button' }, '@/components/ui/switch': { Switch: 'switch' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', surface: '#fff', text: '#203d36', muted: '#6b7c76', border: '#dfe7df', danger: '#b84949', dangerBackground: '#fff0ee' }, spacing: {}, radii: {}, sizes: {}, typography: {} } },
+    '@/lib/account-api': {
+      getAccountProfile: async () => ({ email: 'test@example.test' }),
+      getNotificationSettings: async () => ({ member_free: true, chat_message: true, free_end: true }),
+      updateNotificationSetting(key, value) { return new Promise(resolve => updates.push({ key, value, resolve })); },
+    },
+    '@/lib/logout': { logoutFlow: { signOut: async () => ({ error: null }) } },
+    '@/lib/operation-lock': loadSource('lib/operation-lock.ts', {}),
+  }, { React: react });
+  return {
+    render() { cursor = 0; effectCursor = 0; return screen.default(); },
+    updates,
+    cleanup() { effectSlots.forEach(effect => effect?.cleanup?.()); },
+  };
+}
+
+function loadProfileEditor() {
+  const states = [];
+  const refs = [];
+  const callbacks = [];
+  let cursor = 0;
+  let callbackCursor = 0;
+  let focusCallback;
+  let focusCleanup;
+  let cleanup;
+  let resolveSave;
+  let profileName = 'Name';
+  const replacements = [];
+  const react = {
+    createElement,
+    useState(initial) {
+      const index = cursor++;
+      if (!(index in states)) states[index] = initial;
+      return [states[index], next => { states[index] = typeof next === 'function' ? next(states[index]) : next; }];
+    },
+    useRef(initial) { const index = cursor++; return refs[index] ??= { current: initial }; },
+    useCallback(fn, deps) {
+      const index = callbackCursor++;
+      const previous = callbacks[index];
+      if (!previous || previous.deps.length !== deps.length || deps.some((value, key) => !Object.is(value, previous.deps[key]))) callbacks[index] = { deps, value: fn };
+      return callbacks[index].value;
+    },
+    useEffect(callback) { if (!cleanup) cleanup = callback(); },
+  };
+  const screen = loadSource('app/(tabs)/account/profile.tsx', {
+    react,
+    'expo-router': { useRouter: () => ({ replace: href => replacements.push(href), back() { replacements.push('back'); } }), useFocusEffect: callback => {
+      if (focusCallback !== callback) { focusCleanup?.(); focusCallback = callback; focusCleanup = callback(); }
+    } },
+    'react-native': { ActivityIndicator: 'spinner', Pressable: 'pressable', StyleSheet: { create: styles => styles }, Text: 'text' },
+    '@/components/screen-layout': { ScreenLayout: 'screen-layout' }, '@/components/ui/button': { Button: 'button' }, '@/components/ui/text-field': { TextField: 'text-field' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', text: '#203d36', muted: '#6b7c76', danger: '#b84949', dangerBackground: '#fff0ee' }, spacing: {}, radii: {}, sizes: {}, typography: {} } },
+    '@/lib/account-api': {
+      getAccountProfile: async () => ({ profile: { username: profileName } }),
+      updateDisplayName: name => new Promise(resolve => { resolveSave = () => { profileName = name; resolve(); }; }),
+    },
+    '@/lib/display-name': { normalizeDisplayName: value => value },
+    '@/lib/operation-lock': loadSource('lib/operation-lock.ts', {}),
+    '@/lib/logout': { logoutFlow: { revision: () => 0 } },
+  }, { React: react });
+  return {
+    render() { cursor = 0; callbackCursor = 0; return screen.default(); },
+    resolveSave() { resolveSave?.(); },
+    replacements,
+    blur() { focusCleanup?.(); focusCallback = undefined; },
+    cleanup() { cleanup?.(); focusCleanup?.(); },
+  };
+}
+
+function loadChatScreen() {
+  const states = [];
+  let cursor = 0;
+  const react = {
+    createElement,
+    Fragment: 'fragment',
+    useState(initial) {
+      const index = cursor++;
+      if (!(index in states)) states[index] = initial;
+      return [states[index], next => { states[index] = typeof next === 'function' ? next(states[index]) : next; }];
+    },
+    useRef(initial) { return { current: initial }; },
+    useCallback(fn) { return fn; },
+  };
+  const replacements = [];
+  const screen = loadSource('app/(tabs)/groups/[id]/chat.tsx', {
+    react,
+    'expo-router': {
+      useRouter: () => ({ replace: route => replacements.push(route), back() { replacements.push('back'); } }),
+      useLocalSearchParams: () => ({ id: 'group-123' }),
+      useFocusEffect() {},
+    },
+    'react-native': {
+      ActivityIndicator: 'spinner', KeyboardAvoidingView: 'keyboard', Modal: 'modal', Platform: { OS: 'web' },
+      Pressable: 'pressable', ScrollView: 'scroll', StyleSheet: { create: styles => styles }, Text: 'text',
+      TextInput: 'text-input', useWindowDimensions: () => ({ width: 390 }), View: 'view',
+    },
+    'react-native-safe-area-context': { SafeAreaView: 'safe-area' },
+    '@/components/ui/button': { Button: 'button' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#000', text: '#111', muted: '#555', surface: '#fff', danger: '#900', dangerBackground: '#fee' }, spacing: {}, radii: {}, sizes: {}, typography: {} } },
+    '@/lib/chat-api': { createClientMessageId: () => 'client-id', deleteChatMessage: async () => ({}), getChatHistory: async () => ({ messages: [], sync_event_seq: '0' }), getChatUpdates: async () => ({ messages: [], next_after_event_seq: '0', has_more: false }), sendChatMessage: async () => ({}) },
+    '@/lib/chat-state': { formatMessageTime: () => '', mergeMessageStates: (current, updates) => [...current, ...updates] },
+    '@/lib/chat-request-state': { createChatRequestState: () => ({}) },
+    '@/lib/groups-api': { getGroup: async () => ({ name: '' }), getGroupMembers: async () => ({ members: [] }) },
+    '@/lib/logout': { logoutFlow: { canUseSession: async () => true } },
+    '@/lib/supabase': { supabase: null },
+  }, { React: react });
+  return { render() { cursor = 0; return screen.default(); }, replacements };
 }
 
 function loadSwitch(platform = 'web') {
@@ -267,6 +432,220 @@ test('timer options stay fixed while saving and become selectable after failure'
   await new Promise(setImmediate);
   assert.ok(findRadios().every(radio => radio.props.disabled === false));
   assert.equal(screen.replacements, 0);
+});
+
+test('custom timer accepts boundary and arbitrary integer minutes and sends the numeric value', async () => {
+  for (const minutes of ['1', '45', '1440']) {
+    const screen = loadTimerSettings();
+    const find = (type, predicate = () => true) => {
+      const visit = node => {
+        if (!node || typeof node !== 'object') return;
+        if (node.type === type && predicate(node)) return node;
+        for (const child of node.children ?? []) {
+          const found = Array.isArray(child) ? child.map(visit).find(Boolean) : visit(child);
+          if (found) return found;
+        }
+      };
+      return visit(screen.render());
+    };
+    const custom = find('pressable', node => node.props?.accessibilityLabel === '任意の時間');
+    assert.ok(custom, 'the custom timer radio is available');
+    custom.props.onPress();
+    find('text-field').props.onChangeText(minutes);
+    find('button', node => node.props?.loading !== undefined).props.onPress();
+    await new Promise(setImmediate);
+    assert.equal(screen.requestCount, 1);
+    assert.equal(JSON.parse(screen.requestBody).duration_minutes, Number(minutes));
+    screen.succeed(); await new Promise(setImmediate);
+  }
+});
+
+test('custom timer rejects empty, fractional, and out-of-range values before sending', async () => {
+  for (const minutes of ['', '1.5', '0', '1441']) {
+    const screen = loadTimerSettings();
+    const find = (type, predicate = () => true) => {
+      const visit = node => {
+        if (!node || typeof node !== 'object') return;
+        if (node.type === type && predicate(node)) return node;
+        for (const child of node.children ?? []) {
+          const found = Array.isArray(child) ? child.map(visit).find(Boolean) : visit(child);
+          if (found) return found;
+        }
+      };
+      return visit(screen.render());
+    };
+    const custom = find('pressable', node => node.props?.accessibilityLabel === '任意の時間');
+    assert.ok(custom, 'the custom timer radio is available');
+    custom.props.onPress();
+    find('text-field').props.onChangeText(minutes);
+    find('button', node => node.props?.loading !== undefined).props.onPress();
+    await new Promise(setImmediate);
+    assert.equal(screen.requestCount, 0, `must reject ${JSON.stringify(minutes)}`);
+  }
+});
+
+test('timer save cannot be repeated and does not navigate after blur or authentication revision change', async () => {
+  const screen = loadTimerSettings();
+  const find = (type, predicate = () => true) => {
+    const visit = node => {
+      if (!node || typeof node !== 'object') return;
+      if (node.type === type && predicate(node)) return node;
+      for (const child of node.children ?? []) {
+        const found = Array.isArray(child) ? child.map(visit).find(Boolean) : visit(child);
+        if (found) return found;
+      }
+    };
+    return visit(screen.render());
+  };
+  const button = find('button', node => node.props?.loading !== undefined);
+  button.props.onPress(); button.props.onPress();
+  await new Promise(setImmediate);
+  assert.equal(screen.requestCount, 1);
+  assert.equal(find('pressable', node => node.props?.accessibilityLabel === 'ホームに戻る').props.disabled, true);
+  screen.blur(); screen.succeed(); await new Promise(setImmediate);
+  assert.equal(screen.replacements, 0, 'a blurred screen must not force navigation');
+
+  const switched = loadTimerSettings();
+  const findSwitchedButton = () => {
+    const visit = node => {
+      if (!node || typeof node !== 'object') return;
+      if (node.type === 'button' && node.props?.loading !== undefined) return node;
+      for (const child of node.children ?? []) {
+        const found = Array.isArray(child) ? child.map(visit).find(Boolean) : visit(child);
+        if (found) return found;
+      }
+    };
+    return visit(switched.render());
+  };
+  findSwitchedButton().props.onPress(); await new Promise(setImmediate);
+  switched.setRevision(1); switched.succeed(); await new Promise(setImmediate);
+  assert.equal(switched.replacements, 0, 'a response from the previous auth revision must not navigate');
+});
+
+test('notification settings serialize same-render toggles and use the latest result for the next setting', async () => {
+  const screen = loadNotificationSettings();
+  try {
+    const switches = () => {
+      const result = [];
+      const visit = node => {
+        if (!node || typeof node !== 'object') return;
+        if (node.type === 'switch') result.push(node);
+        for (const child of node.children ?? []) {
+          if (Array.isArray(child)) child.forEach(visit);
+          else visit(child);
+        }
+      };
+      visit(screen.render());
+      return result;
+    };
+    screen.render();
+    await new Promise(setImmediate);
+    const [memberFree, chatMessage] = switches();
+    memberFree.props.onValueChange(false);
+    chatMessage.props.onValueChange(false);
+    assert.equal(screen.updates.length, 1, 'only one PATCH may be in flight before rerender');
+    screen.updates[0].resolve({ member_free: false, chat_message: true, free_end: true });
+    await new Promise(setImmediate);
+    const [updatedMemberFree, updatedChatMessage] = switches();
+    assert.equal(updatedMemberFree.props.value, false);
+    updatedChatMessage.props.onValueChange(false);
+    assert.equal(screen.updates.length, 2);
+    assert.equal(screen.updates[1].key, 'chat_message');
+    assert.equal(screen.updates[1].value, false);
+    screen.updates[1].resolve({ member_free: false, chat_message: false, free_end: true });
+    await new Promise(setImmediate);
+    assert.equal(switches()[1].props.value, false);
+  } finally { screen.cleanup(); }
+});
+
+test('profile back, cancel and successful save always target the account route', async () => {
+  const screen = loadProfileEditor();
+  try {
+    screen.render();
+    await new Promise(setImmediate);
+    const find = (type, predicate = () => true) => {
+      const visit = node => {
+        if (!node || typeof node !== 'object') return;
+        if (node.type === type && predicate(node)) return node;
+        for (const child of node.children ?? []) {
+          const found = Array.isArray(child) ? child.map(visit).find(Boolean) : visit(child);
+          if (found) return found;
+        }
+      };
+      return visit(screen.render());
+    };
+    find('pressable', node => node.props?.accessibilityLabel === 'マイページに戻る').props.onPress();
+    assert.equal(screen.replacements.pop(), '/account');
+    find('button', node => node.props?.variant === 'outline').props.onPress();
+    assert.equal(screen.replacements.pop(), '/account');
+    find('button', node => node.props?.loading !== undefined).props.onPress();
+    await new Promise(setImmediate);
+    screen.resolveSave(); await new Promise(setImmediate);
+    assert.equal(screen.replacements.pop(), '/account');
+  } finally { screen.cleanup(); }
+});
+
+test('profile save completion after blur does not navigate again', async () => {
+  const screen = loadProfileEditor();
+  try {
+    screen.render();
+    await new Promise(setImmediate);
+    const visit = node => {
+      if (!node || typeof node !== 'object') return;
+      if (node.type === 'button' && node.props?.loading !== undefined) return node;
+      for (const child of node.children ?? []) {
+        const found = Array.isArray(child) ? child.map(visit).find(Boolean) : visit(child);
+        if (found) return found;
+      }
+    };
+    const tree = screen.render();
+    const textField = (() => {
+      const find = node => {
+        if (!node || typeof node !== 'object') return;
+        if (node.type === 'text-field') return node;
+        for (const child of node.children ?? []) {
+          const found = Array.isArray(child) ? child.map(find).find(Boolean) : find(child);
+          if (found) return found;
+        }
+      };
+      return find(tree);
+    })();
+    textField.props.onChangeText('Updated');
+    visit(screen.render()).props.onPress();
+    await new Promise(setImmediate);
+    screen.blur(); screen.resolveSave(); await new Promise(setImmediate);
+    assert.equal(screen.replacements.length, 0);
+    const resumed = screen.render();
+    await new Promise(setImmediate);
+    const resumedField = (() => {
+      const find = node => {
+        if (!node || typeof node !== 'object') return;
+        if (node.type === 'text-field') return node;
+        for (const child of node.children ?? []) {
+          const found = Array.isArray(child) ? child.map(find).find(Boolean) : find(child);
+          if (found) return found;
+        }
+      };
+      return find(resumed);
+    })();
+    assert.equal(resumedField.props.value, 'Updated', 'focus after an off-screen save reloads the persisted profile');
+  } finally { screen.cleanup(); }
+});
+
+test('chat back action targets the group detail route after direct navigation', () => {
+  const screen = loadChatScreen();
+  const visit = node => {
+    if (!node || typeof node !== 'object') return;
+    if (node.type === 'pressable' && node.props?.accessibilityLabel === 'グループに戻る') return node;
+    for (const child of node.children ?? []) {
+      const found = Array.isArray(child) ? child.map(visit).find(Boolean) : visit(child);
+      if (found) return found;
+    }
+  };
+  visit(screen.render()).props.onPress();
+  assert.equal(screen.replacements.length, 1);
+  assert.equal(screen.replacements[0].pathname, '/groups/[id]');
+  assert.equal(screen.replacements[0].params.id, 'group-123');
 });
 
 for (const [platform, showEvent, hideEvent] of [
