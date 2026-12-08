@@ -208,15 +208,24 @@ describe('Expo push ticket handling', () => {
 it('keeps unverified Push disabled outside an explicit isolated test destination allowlist', async t => {
   const target: DeliveryTarget = { token: tokens[0], id: 'id', userId: 'user', installationId: 'install',
     generation: '1', revision: '1', version: 'v' };
-  const config = { PUSH_DELIVERY_MODE: 'controlled-test', SUPABASE_URL: 'https://test.invalid',
-    PUSH_CONTROLLED_SUPABASE_URL: 'https://test.invalid',
+  const config = { NODE_ENV: 'development', PUSH_DELIVERY_MODE: 'controlled-test',
+    SUPABASE_URL: 'https://wkghgmjennvlcrnuthtd.supabase.co',
+    PUSH_CONTROLLED_SUPABASE_URL: 'https://wkghgmjennvlcrnuthtd.supabase.co',
     PUSH_CONTROLLED_TOKEN_SHA256: createHash('sha256').update(target.token).digest('hex') };
   assert.equal(controlledTestDeliveryPolicy(config)(target), true);
-  for (const overrides of [{ NODE_ENV: 'production' }, { PUSH_DELIVERY_MODE: undefined },
+  for (const overrides of [{ NODE_ENV: 'production' }, { NODE_ENV: undefined }, { NODE_ENV: 'staging' },
+    { SUPABASE_URL: 'https://dynamic-trust-production-98aaf997.up.railway.app',
+      PUSH_CONTROLLED_SUPABASE_URL: 'https://dynamic-trust-production-98aaf997.up.railway.app' },
+    { PUSH_DELIVERY_MODE: undefined },
     { PUSH_CONTROLLED_SUPABASE_URL: 'https://other.invalid' }, { PUSH_CONTROLLED_TOKEN_SHA256: 'invalid' },
     { PUSH_CONTROLLED_TOKEN_SHA256: '' }]) {
     assert.equal(controlledTestDeliveryPolicy({ ...config, ...overrides })(target), false);
   }
+  const localTest = { ...config, NODE_ENV: 'test', SUPABASE_URL: 'http://127.0.0.1:54321',
+    PUSH_CONTROLLED_SUPABASE_URL: 'http://127.0.0.1:54321' };
+  assert.equal(controlledTestDeliveryPolicy(localTest)(target), true);
+  assert.equal(controlledTestDeliveryPolicy({ ...localTest, SUPABASE_URL: 'https://remote.test',
+    PUSH_CONTROLLED_SUPABASE_URL: 'https://remote.test' })(target), false);
   assert.equal(controlledTestDeliveryPolicy(config)({ ...target, token: tokens[1] }), false);
   const transport = t.mock.method(globalThis, 'fetch', async () => assert.fail('Push must stay disabled'));
   const send = createAuthorizedNotificationSender({
@@ -224,5 +233,81 @@ it('keeps unverified Push disabled outside an explicit isolated test destination
     async deleteInvalid() { assert.fail('Denied destinations must not be deleted'); },
   })('chat_message');
   assert.equal((await send('claim', 'lease', { title: 'name', body: 'private text' })).sent, 0);
+  assert.equal(transport.mock.callCount(), 0);
+});
+
+it('keeps all production notification kinds denied unless explicitly enabled and not emergency-stopped', async t => {
+  const target: DeliveryTarget = { token: tokens[0], id: 'id', userId: 'user', installationId: 'install',
+    generation: '1', revision: '1', version: 'v' };
+  const valid = { NODE_ENV: 'production', SUPABASE_URL: 'https://prod.invalid',
+    PUSH_PRODUCTION_SUPABASE_URL: 'https://prod.invalid', PUSH_DELIVERY_MODE: 'production',
+    PUSH_PRODUCTION_ENABLED: 'true', PUSH_EMERGENCY_STOP: 'false' };
+  const denied = [
+    { ...valid, PUSH_PRODUCTION_ENABLED: undefined },
+    { ...valid, PUSH_DELIVERY_MODE: undefined },
+    { ...valid, PUSH_EMERGENCY_STOP: undefined },
+    { ...valid, PUSH_EMERGENCY_STOP: 'true' },
+    { ...valid, PUSH_EMERGENCY_STOP: 'False' },
+    { ...valid, PUSH_PRODUCTION_SUPABASE_URL: 'https://dev.invalid' },
+    { ...valid, NODE_ENV: 'development' },
+  ];
+  const transport = t.mock.method(globalThis, 'fetch', async () => assert.fail('Disabled production Push reached Expo'));
+  for (const env of denied) {
+    const allowTarget = controlledTestDeliveryPolicy(env);
+    for (const kind of ['free_end', 'member_free', 'chat_message'] as const) {
+      const send = createAuthorizedNotificationSender({
+        allowTarget,
+        async authorize() { return { eligible: true, cursor: null, targets: [target] }; },
+        async deleteInvalid() { assert.fail('Denied Push must not trigger registration cleanup'); },
+      })(kind);
+      assert.equal((await send('claim', 'lease', { title: 'test', body: 'test' })).sent, 0);
+    }
+  }
+  assert.equal(transport.mock.callCount(), 0);
+});
+
+it('permits production delivery only with explicit mode, enable flag, matching origin, and emergency stop cleared', async t => {
+  const target: DeliveryTarget = { token: tokens[0], id: 'id', userId: 'user', installationId: 'install',
+    generation: '1', revision: '1', version: 'v' };
+  const env = { NODE_ENV: 'production', SUPABASE_URL: 'https://prod.invalid',
+    PUSH_PRODUCTION_SUPABASE_URL: 'https://prod.invalid', PUSH_DELIVERY_MODE: 'production',
+    PUSH_PRODUCTION_ENABLED: 'true', PUSH_EMERGENCY_STOP: 'false' };
+  const transport = t.mock.method(globalThis, 'fetch', async (_url: string, init?: RequestInit) => {
+    const messages = JSON.parse(init?.body as string);
+    return Response.json({ data: messages.map(() => ({ status: 'ok', id: 'mock-ticket' })) });
+  });
+  for (const kind of ['free_end', 'member_free', 'chat_message'] as const) {
+    const send = createAuthorizedNotificationSender({
+      allowTarget: controlledTestDeliveryPolicy(env),
+      async authorize() { return { eligible: true, cursor: null, targets: [target] }; },
+      async deleteInvalid() { assert.fail('Successful Push must not trigger cleanup'); },
+    })(kind);
+    assert.equal((await send('claim', 'lease', { title: 'test', body: 'test' })).sent, 1);
+  }
+  assert.equal(transport.mock.callCount(), 3);
+  env.PUSH_EMERGENCY_STOP = 'true';
+  const stopped = createAuthorizedNotificationSender({
+    allowTarget: controlledTestDeliveryPolicy(env),
+    async authorize() { return { eligible: true, cursor: null, targets: [target] }; },
+    async deleteInvalid() { assert.fail('Emergency stop must not trigger cleanup'); },
+  })('chat_message');
+  assert.equal((await stopped('claim', 'lease', { title: 'test', body: 'test' })).sent, 0);
+  assert.equal(transport.mock.callCount(), 3);
+});
+
+it('rechecks the production emergency stop immediately before the Expo request', async t => {
+  const target: DeliveryTarget = { token: tokens[0], id: 'id', userId: 'user', installationId: 'install',
+    generation: '1', revision: '1', version: 'v' };
+  let stopChecks = 0;
+  const env: Record<string, string | undefined> = { NODE_ENV: 'production', SUPABASE_URL: 'https://prod.invalid',
+    PUSH_PRODUCTION_SUPABASE_URL: 'https://prod.invalid', PUSH_DELIVERY_MODE: 'production', PUSH_PRODUCTION_ENABLED: 'true' };
+  Object.defineProperty(env, 'PUSH_EMERGENCY_STOP', { get: () => ++stopChecks > 1 ? 'true' : 'false' });
+  const transport = t.mock.method(globalThis, 'fetch', async () => assert.fail('Emergency stop must block Expo request'));
+  const send = createAuthorizedNotificationSender({
+    allowTarget: controlledTestDeliveryPolicy(env),
+    async authorize() { return { eligible: true, cursor: null, targets: [target] }; },
+    async deleteInvalid() { assert.fail('Emergency stop must not trigger cleanup'); },
+  })('chat_message');
+  assert.equal((await send('claim', 'lease', { title: 'test', body: 'test' })).sent, 0);
   assert.equal(transport.mock.callCount(), 0);
 });

@@ -25,6 +25,17 @@ test('EAS profiles explicitly choose separate environments and app targets', () 
     assert.equal(eas.build[target].env.IMAHIMA_APP_ENV, target);
   }
 });
+test('production APK profile inherits production configuration and maps to production validation', () => {
+  const apk = eas.build['production-apk'];
+  assert.equal(apk.extends, 'production');
+  assert.equal(apk.distribution, 'internal');
+  assert.equal(apk.android.buildType, 'apk');
+  const config = resolve({ ...fixture('production'), EAS_BUILD_PROFILE: 'production-apk' });
+  assert.equal(config.extra.mobileEnvironment, 'production');
+  assert.equal(config.android.package, 'com.imahima.app');
+  const lan = config.plugins.find(item => Array.isArray(item) && item[0] === './plugins/with-development-lan.cjs');
+  assert.equal(lan[1].enabled, false);
+});
 test('unmarked Web configuration preserves identity, plugins and Firebase override', () => {
   const result = resolve({ GOOGLE_SERVICES_JSON: './offline-firebase.json' });
   assert.equal(result.android.googleServicesFile, './offline-firebase.json');

@@ -11,22 +11,48 @@ export type AuthorizedSend = (id: string, lease: string, message: PushMessage, s
   onAccepted?: (count: number) => void) => Promise<SendPushResult>;
 export type NotificationKind = 'free_end' | 'member_free' | 'chat_message';
 
-// Until #31 is resolved, named/body-bearing Push is for explicitly managed
-// test destinations only. A production deployment cannot opt into this mode.
+// Controlled test delivery is limited to the fixed DEV Supabase project.
+// Automated integration tests may use an isolated loopback Supabase stack.
 export function controlledTestDeliveryPolicy(env: Record<string, string | undefined>) {
+  const developmentSupabaseOrigin = 'https://wkghgmjennvlcrnuthtd.supabase.co';
   const hashes = new Set((env.PUSH_CONTROLLED_TOKEN_SHA256 ?? '').split(',').filter(Boolean));
-  let origin = '';
-  try {
-    if (env.SUPABASE_URL && env.PUSH_CONTROLLED_SUPABASE_URL) {
+  const sameHttpsOrigin = (actualValue: string | undefined, expectedValue: string | undefined) => {
+    try {
+      if (!actualValue || !expectedValue) return false;
+      const actual = new URL(actualValue);
+      const expected = new URL(expectedValue);
+      return actual.protocol === 'https:' && expected.protocol === 'https:'
+        && !actual.username && !actual.password && !expected.username && !expected.password
+        && actual.origin === expected.origin;
+    } catch { return false; }
+  };
+  const sameLoopbackTestOrigin = () => {
+    try {
+      if (!env.SUPABASE_URL || !env.PUSH_CONTROLLED_SUPABASE_URL) return false;
       const actual = new URL(env.SUPABASE_URL);
       const expected = new URL(env.PUSH_CONTROLLED_SUPABASE_URL);
-      if (actual.origin === expected.origin) origin = actual.origin;
+      const loopback = new Set(['127.0.0.1', 'localhost', '[::1]']);
+      return actual.protocol === 'http:' && expected.protocol === 'http:'
+        && !actual.username && !actual.password && !expected.username && !expected.password
+        && loopback.has(actual.hostname) && actual.origin === expected.origin;
+    } catch { return false; }
+  };
+  const controlledOriginAllowed = env.NODE_ENV === 'development'
+    ? sameHttpsOrigin(env.SUPABASE_URL, env.PUSH_CONTROLLED_SUPABASE_URL)
+      && sameHttpsOrigin(env.SUPABASE_URL, developmentSupabaseOrigin)
+    : env.NODE_ENV === 'test' && sameLoopbackTestOrigin();
+  const controlledTestEnabled = controlledOriginAllowed && env.PUSH_DELIVERY_MODE === 'controlled-test'
+    && hashes.size > 0 && [...hashes].every(value => /^[a-f0-9]{64}$/.test(value));
+  return (target: DeliveryTarget) => {
+    if (env.NODE_ENV === 'production') {
+      return env.PUSH_DELIVERY_MODE === 'production'
+        && env.PUSH_PRODUCTION_ENABLED === 'true'
+        && env.PUSH_EMERGENCY_STOP === 'false'
+        && sameHttpsOrigin(env.SUPABASE_URL, env.PUSH_PRODUCTION_SUPABASE_URL);
     }
-  } catch { /* Invalid configuration stays disabled. */ }
-  const enabled = env.NODE_ENV !== 'production' && env.PUSH_DELIVERY_MODE === 'controlled-test'
-    && Boolean(origin) && hashes.size > 0 && [...hashes].every(value => /^[a-f0-9]{64}$/.test(value));
-  return (target: DeliveryTarget) => enabled
-    && hashes.has(createHash('sha256').update(target.token, 'utf8').digest('hex'));
+    return controlledTestEnabled
+      && hashes.has(createHash('sha256').update(target.token, 'utf8').digest('hex'));
+  };
 }
 
 export function createAuthorizedNotificationSender(options: {
@@ -54,9 +80,12 @@ export function createAuthorizedNotificationSender(options: {
       const targets = page.targets.filter(target => Expo.isExpoPushToken(target.token) && options.allowTarget?.(target) === true);
       failures.permanent += page.targets.length - targets.length;
       if (!targets.length) continue;
+      const currentTargets = targets.filter(target => options.allowTarget?.(target) === true);
+      failures.permanent += targets.length - currentTargets.length;
+      if (!currentTargets.length) continue;
       let tickets: ExpoPushTicket[];
       try {
-        const payload = JSON.stringify(targets.map(target => ({ ...message, to: target.token, sound: 'default' })));
+        const payload = JSON.stringify(currentTargets.map(target => ({ ...message, to: target.token, sound: 'default' })));
         if (message.expiration !== undefined && Date.now() >= message.expiration * 1000) break;
         // Expo's SDK retries HTTP 429 internally. Each transport attempt here
         // must be authorized by the DB, so use one request per authorized page.
@@ -66,14 +95,14 @@ export function createAuthorizedNotificationSender(options: {
             ...(options.accessToken ? { authorization: 'Bearer ' + options.accessToken } : {}) },
           body: payload,
         });
-        if (response.status === 429) { failures.temporary += targets.length; continue; }
+        if (response.status === 429) { failures.temporary += currentTargets.length; continue; }
         if (!response.ok) throw new Error('Expo delivery request failed');
         const body = await response.json();
-        if (!Array.isArray(body?.data) || body.data.length !== targets.length) throw new Error('Invalid Expo tickets');
+        if (!Array.isArray(body?.data) || body.data.length !== currentTargets.length) throw new Error('Invalid Expo tickets');
         tickets = body.data;
       } catch {
         active.throwIfAborted();
-        failures.unknown += targets.length;
+        failures.unknown += currentTargets.length;
         continue;
       }
       active.throwIfAborted();
@@ -81,7 +110,7 @@ export function createAuthorizedNotificationSender(options: {
         if (ticket?.status === 'ok') { sent++; onAccepted?.(sent); return; }
         const code = ticket?.status === 'error' ? ticket.details?.error : undefined;
         if (code === 'MessageRateExceeded') failures.temporary++;
-        else if (code === 'DeviceNotRegistered') { failures.permanent++; invalid.push(targets[index]); }
+        else if (code === 'DeviceNotRegistered') { failures.permanent++; invalid.push(currentTargets[index]); }
         else if (code === 'MessageTooBig' || code === 'InvalidCredentials' || code === 'DeveloperError') failures.permanent++;
         else failures.unknown++;
       });
