@@ -5,6 +5,7 @@ const projects = {
     preview: 'https://wkghgmjennvlcrnuthtd.supabase.co',
     production: 'https://ogfsjaisbhyeogsubtdr.supabase.co',
 };
+const profileTargets = { development: 'development', preview: 'preview', production: 'production', 'production-apk': 'production' };
 function requireSetting(condition, name) {
     // Never include user-supplied values: these settings can accidentally contain secrets.
     if (!condition) throw new Error('Invalid mobile build setting: ' + name);
@@ -31,7 +32,7 @@ function configureMobileBuild(config, env) {
     // Ordinary Web exports do not opt into native build policy.
     if (!target && !env.EAS_BUILD_PROFILE && env.EAS_BUILD !== 'true') return config;
     requireSetting(Object.hasOwn(projects, target ?? ''), 'IMAHIMA_APP_ENV');
-    requireSetting(!env.EAS_BUILD_PROFILE || env.EAS_BUILD_PROFILE === target, 'EAS_BUILD_PROFILE / IMAHIMA_APP_ENV profile mismatch');
+    requireSetting(!env.EAS_BUILD_PROFILE || profileTargets[env.EAS_BUILD_PROFILE] === target, 'EAS_BUILD_PROFILE / IMAHIMA_APP_ENV profile mismatch');
     const supabase = settingUrl(env.EXPO_PUBLIC_SUPABASE_URL, 'EXPO_PUBLIC_SUPABASE_URL');
     requireSetting(supabase.origin === projects[target] && supabase.pathname === '/', 'EXPO_PUBLIC_SUPABASE_URL');
     validatePublicKey(env.EXPO_PUBLIC_SUPABASE_ANON_KEY, supabase.hostname.split('.')[0]);

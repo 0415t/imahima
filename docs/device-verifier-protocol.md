@@ -12,7 +12,7 @@ The public recovery router accepts only ack and ack challenge issuance by defaul
 
 Push ownership finding #31 remains unresolved. Sender names, chat bodies, navigation and notification extension are retained **only on managed test devices and synthetic accounts**. No Push ownership verification is claimed. All normal sends fail closed unless all of these hold:
 
-- `NODE_ENV` is not `production`.
+- `NODE_ENV=development` on the DEV API. Automated tests may use `NODE_ENV=test` only with an isolated loopback Supabase stack.
 - `PUSH_DELIVERY_MODE=controlled-test` is explicitly set.
 - `PUSH_CONTROLLED_SUPABASE_URL` matches the configured `SUPABASE_URL` origin.
 - The exact destination token SHA-256 appears in the comma-separated `PUSH_CONTROLLED_TOKEN_SHA256` operator allowlist.

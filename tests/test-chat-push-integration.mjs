@@ -118,7 +118,7 @@ test('Real Supabase and Express notification workers to mocked Expo', {timeout:4
       const child=spawn(process.execPath,['--require','./tests/issue36-chat-push-guard.cjs','--import','tsx','server/index.ts'],{
         cwd,windowsHide:true,stdio:['ignore','pipe','pipe','ipc'],
         env:{...cleanEnv,DOTENV_CONFIG_PATH:process.platform==='win32'?'NUL':'/dev/null',DOTENV_CONFIG_QUIET:'true',
-          HOST:'127.0.0.1',PORT:'0',SUPABASE_URL:config.url,SUPABASE_SERVICE_ROLE_KEY:config.service,
+          NODE_ENV:'test',HOST:'127.0.0.1',PORT:'0',SUPABASE_URL:config.url,SUPABASE_SERVICE_ROLE_KEY:config.service,
           ISSUE36_GATEWAY:config.url,ISSUE36_FAKE_TOKENS:JSON.stringify(fakeTokens),ISSUE36_BARRIER_ID:barrierId,
           ISSUE36_SKIP_FINAL_VALIDATE:process.env.ISSUE36_SKIP_FINAL_VALIDATE==='1'?'1':'0',
           ISSUE36_DELAY_MOCK_IPC:process.env.ISSUE36_DELAY_MOCK_IPC==='1'?'1':'0',
