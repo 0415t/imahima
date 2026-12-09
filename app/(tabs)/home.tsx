@@ -1,235 +1,230 @@
-import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { useCallback, useState, useSyncExternalStore } from 'react';
-import { useFocusEffect } from 'expo-router';
-import { ActivityIndicator, AppState, Pressable, StyleSheet, View } from 'react-native';
+import { useCallback, useRef, useState } from 'react';
+import { ActivityIndicator, AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useFocusEffect, useRouter, type Href } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { hasSupabaseConfig, supabase } from '@/lib/supabase';
-import { subscribeAvailabilityChanged } from '@/lib/availability-events';
+import { GroupCard } from '@/components/groups/group-card';
+import { Button } from '@/components/ui/button';
+import { DesignTokens } from '@/constants/design-tokens';
+import { apiBaseUrl } from '@/lib/api-url';
+import { notifyAvailabilityChanged, subscribeAvailabilityChanged } from '@/lib/availability-events';
 import { logoutFlow } from '@/lib/logout';
+import { getSharedOperationLock } from '@/lib/operation-lock';
+import { supabase } from '@/lib/supabase';
+import { formatRemaining, isEffectivelyFree } from '@/lib/home-state';
 
-type User = {
-  id: string;
-  username: string | null;
-  is_free: boolean | null;
-  free_until: string | null;
-};
+type Profile = { id: string; username: string | null; is_free: boolean | null; free_until: string | null };
+type GroupSummary = { id: string; name: string; member_count: number; free_count: number };
+const availabilityOperationLock = getSharedOperationLock('availability:update');
 
 export default function HomeScreen() {
-  const [users, setUsers] = useState<User[]>([]);
+  const router = useRouter();
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [groups, setGroups] = useState<GroupSummary[]>([]);
+  const [now, setNow] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [ownUserId, setOwnUserId] = useState<string | null>(null);
-  const [now, setNow] = useState(() => Date.now());
-  const authRevision = useSyncExternalStore(logoutFlow.subscribe, logoutFlow.revision, logoutFlow.revision);
+  const [groupLoading, setGroupLoading] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [groupError, setGroupError] = useState<string | null>(null);
+  const requestGeneration = useRef(0);
+  const refreshRef = useRef<((active: () => boolean, invalidate?: boolean) => Promise<void>) | null>(null);
+  const refreshInFlight = useRef(false);
+  const queuedRefresh = useRef<(() => boolean) | null>(null);
+  const availabilityRevision = useRef(0);
+  const focused = useRef(false);
+
+  const refresh = useCallback(async (active: () => boolean, invalidate = true) => {
+    const requestId = invalidate ? ++requestGeneration.current : requestGeneration.current;
+    if (refreshInFlight.current) {
+      queuedRefresh.current = active;
+      return;
+    }
+    refreshInFlight.current = true;
+    const revision = logoutFlow.revision();
+    const profileAvailabilityRevision = availabilityRevision.current;
+    const isCurrent = () => active() && revision === logoutFlow.revision() && requestId === requestGeneration.current;
+    setGroupLoading(true);
+    try {
+      if (!supabase) throw new Error('接続設定がありません。');
+      const { data: auth, error: authError } = await supabase.auth.getSession();
+      if (authError || !auth.session || !await logoutFlow.canUseSession()) throw new Error('ログイン状態を確認できませんでした。');
+      const ownResult = await supabase.from('profiles').select('id, username, is_free, free_until').eq('id', auth.session.user.id).maybeSingle();
+      if (ownResult.error || !ownResult.data) throw new Error('プロフィールを取得できませんでした。');
+      if (isCurrent()) {
+        setProfile(current => {
+          const next = ownResult.data as Profile;
+          return profileAvailabilityRevision === availabilityRevision.current || !current
+            ? next
+            : { ...next, is_free: current.is_free, free_until: current.free_until };
+        });
+        setError(null);
+        setIsLoading(false);
+        setNow(Date.now());
+      }
+      let groupRows: GroupSummary[] = [];
+      const base = apiBaseUrl();
+      let failedGroups = !base;
+      try {
+      if (base) {
+        const response = await fetch(`${base}/groups?limit=20`, { headers: { Authorization: `Bearer ${auth.session.access_token}` } });
+        if (!response.ok) throw new Error('グループを取得できませんでした。');
+        const result = await response.json() as { groups?: GroupSummary[] };
+        groupRows = Array.isArray(result.groups) ? result.groups : [];
+      }
+      } catch { failedGroups = true; }
+      if (isCurrent()) {
+        if (!failedGroups) setGroups(groupRows);
+        setGroupError(failedGroups ? 'グループを取得できませんでした。' : null);
+        setNow(Date.now());
+      }
+    } catch {
+      if (isCurrent()) {
+        setProfile(null);
+        setGroups([]);
+        setError('ホーム情報を取得できませんでした。再読み込みしてください。');
+      }
+    } finally {
+      if (isCurrent()) { setIsLoading(false); setGroupLoading(false); }
+      refreshInFlight.current = false;
+      const nextRefresh = queuedRefresh.current;
+      queuedRefresh.current = null;
+      if (nextRefresh?.() && AppState.currentState === 'active') void refreshRef.current?.(nextRefresh);
+    }
+  }, []);
 
   useFocusEffect(useCallback(() => {
-    let isMounted = true;
-    let requestId = 0;
-    let isRequestPending = false;
-
-    async function fetchUsers() {
-      const currentRequest = ++requestId;
-      const revision = authRevision;
-      const isCurrent = () => isMounted && currentRequest === requestId && revision === logoutFlow.revision();
-      isRequestPending = true;
-      setNow(Date.now());
-      if (!hasSupabaseConfig || !supabase) {
-        setUsers([]);
-        setOwnUserId(null);
-        setErrorMessage(
-          'Supabaseの設定がありません。.envにEXPO_PUBLIC_SUPABASE_URLとEXPO_PUBLIC_SUPABASE_ANON_KEYを設定してください。'
-        );
-        setIsLoading(false);
-        isRequestPending = false;
-        return;
-      }
-
-      try {
-        const { data: auth, error: authError } = await supabase.auth.getSession();
-        if (!isCurrent() || !await logoutFlow.canUseSession() || !isCurrent()) return;
-        if (authError || !auth.session) throw new Error('ログイン状態を確認できませんでした。');
-        const id = auth.session.user.id;
-        const [list, own] = await Promise.all([
-          supabase.from('profiles').select('id, username, is_free, free_until').limit(50),
-          supabase.from('profiles').select('id, username, is_free, free_until').eq('id', id).maybeSingle(),
-        ]);
-        if (!isCurrent()) return;
-        if (list.error || own.error) throw list.error ?? own.error;
-        // 一覧の上限にかかわらず、自分の更新後の状態を先頭に表示する。
-        const others = ((list.data ?? []) as User[]).filter((user) => user.id !== id);
-        setUsers(own.data ? [own.data as User, ...others] : others);
-        setOwnUserId(id);
-        setErrorMessage(null);
-        setIsLoading(false);
-      } catch {
-        if (isCurrent()) {
-          setUsers([]);
-          setOwnUserId(null);
-          setErrorMessage('暇状態の取得に失敗しました。');
-          setIsLoading(false);
-        }
-      } finally {
-        if (isCurrent()) {
-          isRequestPending = false;
-          setNow(Date.now());
-        }
-      }
-    }
-
-    void fetchUsers();
-    const unsubscribe = subscribeAvailabilityChanged(() => { void fetchUsers(); });
-    const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void fetchUsers();
-    });
-    // 期限を過ぎた表示も更新する。バックグラウンド中は問い合わせない。
+    let mounted = true;
+    focused.current = true;
+    refreshRef.current = refresh;
+    const active = () => mounted;
+    const load = () => { void refresh(active); };
+    setIsLoading(true); setGroupLoading(true);
+    load();
+    const unsubscribeAvailability = subscribeAvailabilityChanged(load);
+    const appState = AppState.addEventListener('change', state => { if (state === 'active') load(); });
+    const unsubscribe = logoutFlow.subscribe(load);
+    const unsubscribeOperationLock = availabilityOperationLock.subscribe(() => setIsSaving(availabilityOperationLock.isLocked()));
+    setIsSaving(availabilityOperationLock.isLocked());
     const timer = setInterval(() => {
-      if (AppState.currentState === 'active') {
-        setNow(Date.now());
-        if (!isRequestPending) void fetchUsers();
-      }
+      if (AppState.currentState !== 'active') return;
+      setNow(Date.now());
+      void refresh(active, false);
     }, 30_000);
-
     return () => {
-      isMounted = false;
-      unsubscribe();
-      subscription.remove();
-      clearInterval(timer);
+      mounted = false; focused.current = false; requestGeneration.current += 1; queuedRefresh.current = null;
+      appState.remove(); unsubscribe(); unsubscribeAvailability(); unsubscribeOperationLock(); clearInterval(timer);
     };
-  }, [authRevision]));
+  }, [refresh]));
+
+  async function updateAvailability(isFree: boolean, durationMinutes?: number | null) {
+    if (!supabase || !availabilityOperationLock.acquire()) return;
+    const revision = logoutFlow.revision();
+    const isCurrent = () => revision === logoutFlow.revision();
+    setError(null);
+    try {
+      const { data } = await supabase.auth.getSession();
+      if (!data.session || !await logoutFlow.canUseSession()) throw new Error();
+      const base = apiBaseUrl();
+      if (!base) throw new Error();
+      const response = await fetch(`${base}/profiles/me/is-free`, {
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${data.session.access_token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_free: isFree, ...(isFree ? { duration_minutes: durationMinutes ?? null } : {}) }),
+      });
+      if (!response.ok) throw new Error();
+      const result = await response.json() as { is_free: boolean; free_until: string | null };
+      if (!isCurrent()) return;
+      availabilityRevision.current += 1;
+      setProfile(current => current ? { ...current, is_free: result.is_free, free_until: result.free_until } : current);
+      setNow(Date.now());
+      notifyAvailabilityChanged();
+      if (isFree && durationMinutes) router.replace('/(tabs)/home');
+    } catch {
+      if (isCurrent()) setError('暇状態を更新できませんでした。もう一度お試しください。');
+    } finally {
+      availabilityOperationLock.release();
+    }
+  }
+
+  async function extendAvailability() {
+    if (!supabase || !availabilityOperationLock.acquire()) return;
+    const revision = logoutFlow.revision();
+    const isCurrent = () => revision === logoutFlow.revision();
+    setError(null);
+    try {
+      const { data } = await supabase.auth.getSession();
+      const base = apiBaseUrl();
+      if (!data.session || !base || !await logoutFlow.canUseSession()) throw new Error();
+      const response = await fetch(`${base}/profiles/me/is-free/extend`, {
+        method: 'POST', headers: { Authorization: `Bearer ${data.session.access_token}` },
+      });
+      if (!response.ok) throw new Error();
+      const result = await response.json() as { is_free: boolean; free_until: string | null };
+      if (!isCurrent()) return;
+      availabilityRevision.current += 1;
+      setProfile(current => current ? { ...current, is_free: result.is_free, free_until: result.free_until } : current);
+      setNow(Date.now());
+      notifyAvailabilityChanged();
+    } catch {
+      if (isCurrent()) setError('タイマーを延長できませんでした。24時間を超えていないか確認してください。');
+    } finally { availabilityOperationLock.release(); }
+  }
+
+  const isFree = isEffectivelyFree(profile?.is_free ?? false, profile?.free_until ?? null, now);
 
   return (
-    <ThemedView lightColor="#ffffff" darkColor="#ffffff" style={styles.container}>
-      <ThemedText lightColor="#000000" darkColor="#000000" type="title">
-        暇状態
-      </ThemedText>
-      {isLoading ? <ActivityIndicator style={styles.status} /> : null}
-      {errorMessage ? (
-        <ThemedText lightColor="#b42318" darkColor="#b42318" style={styles.status}>
-          {errorMessage}
-        </ThemedText>
-      ) : null}
-      {!isLoading && !errorMessage && users.length === 0 ? (
-        <ThemedText lightColor="#000000" darkColor="#000000" style={styles.status}>
-          プロフィールがありません。
-        </ThemedText>
-      ) : null}
-      <View style={styles.header}>
-        <ThemedText
-          lightColor="#11181C"
-          darkColor="#11181C"
-          type="subtitle"
-          style={styles.headerTitle}>
-          いまひま？
-        </ThemedText>
-        <View style={styles.headerActions}>
-          <Pressable
-            accessibilityLabel="通知"
-            accessibilityRole="button"
-            style={({ pressed }) => [styles.iconButton, pressed && styles.buttonPressed]}>
-            <MaterialIcons name="notifications-none" size={33} color="#11181C" />
-          </Pressable>
-          <Pressable
-            accessibilityLabel="設定"
-            accessibilityRole="button"
-            style={({ pressed }) => [styles.iconButton, pressed && styles.buttonPressed]}>
-            <MaterialIcons name="settings" size={31.5} color="#11181C" />
-          </Pressable>
-        </View>
-      </View>
-      <Pressable
-        accessibilityRole="button"
-        style={({ pressed }) => [styles.button, pressed && styles.buttonPressed]}>
-        <ThemedText
-          lightColor="#ffffff"
-          darkColor="#ffffff"
-          type="defaultSemiBold"
-          style={styles.buttonLabel}>
-          いまひま！
-        </ThemedText>
-      </Pressable>
-      <View style={styles.userList}>
-        {users.map((user) => (
-          <View key={user.id} style={styles.userRow}>
-            <ThemedText lightColor="#000000" darkColor="#000000" type="defaultSemiBold">
-              {user.username ?? '名無し'}{user.id === ownUserId ? '（自分）' : ''}
-            </ThemedText>
-            <ThemedText lightColor="#000000" darkColor="#000000">
-              id: {user.id}
-            </ThemedText>
-            <ThemedText lightColor="#000000" darkColor="#000000">
-              暇状態: {user.is_free && (!user.free_until || Date.parse(user.free_until) > now) ? 'ON' : 'OFF'}
-            </ThemedText>
-            <ThemedText lightColor="#000000" darkColor="#000000">
-              終了予定: {user.is_free ? (user.free_until ? new Date(user.free_until).toLocaleString() : '無期限') : 'なし'}
-            </ThemedText>
+    <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
+      <ScrollView contentContainerStyle={styles.scroll}>
+        <View style={styles.content}>
+          <View style={styles.header}><Text style={styles.brand}>imahima</Text><Text style={styles.greeting}>{profile?.username ?? ''}</Text></View>
+          <View style={styles.body}>
+            <Pressable accessibilityRole="button" disabled={isSaving || isLoading || !profile}
+              onPress={() => { if (isFree) void updateAvailability(false); else router.push('/(tabs)/timer-settings'); }}
+              style={[styles.availability, isFree ? styles.availabilityOn : undefined, (isSaving || isLoading) && styles.disabled]}>
+              <Text style={[styles.availabilityText, isFree && styles.availabilityTextOn]}>{isFree ? 'いま暇をOFF' : 'いまひまをON'}</Text>
+            </Pressable>
+            {isFree ? (
+              <View style={styles.timerRow}>
+                <Text style={styles.timerLabel}>◷ 自動OFFまで {formatRemaining(profile?.free_until ?? null, now)}</Text>
+                {profile?.free_until ? <Button title="30分延長" variant="outline" loading={isSaving} onPress={() => void extendAvailability()} style={styles.extendButton} /> : null}
+              </View>
+            ) : <Pressable accessibilityRole="button" onPress={() => router.push('/(tabs)/timer-settings')}><Text style={styles.timerLink}>◷ 自動OFFタイマーを設定  ›</Text></Pressable>}
+
+            <View style={styles.sectionHeader}><Text style={styles.sectionTitle}>参加中のグループ</Text><Text style={styles.count}>{groups.length}</Text></View>
+            {groupLoading ? <ActivityIndicator style={styles.state} color={DesignTokens.colors.primary} /> : null}
+            {error ? <Pressable accessibilityRole="button" onPress={() => { setIsLoading(true); void refresh(() => focused.current); }}><Text accessibilityRole="alert" style={styles.error}>{error}</Text></Pressable> : null}
+            {groupError ? <Pressable accessibilityRole="button" onPress={() => { setIsLoading(true); void refresh(() => focused.current); }}><Text accessibilityRole="alert" style={styles.error}>{groupError}　再読み込み</Text></Pressable> : null}
+            {!groupLoading && !error && !groupError && groups.length === 0 ? <Text style={styles.empty}>参加中のグループはありません。</Text> : null}
+            {groups.map(group => <GroupCard key={group.id} title={group.name}
+              subtitle={`${group.free_count}人が暇 · メンバー${group.member_count}人`}
+              onPress={() => router.push({ pathname: '/groups/[id]', params: { id: group.id } } as unknown as Href)} />)}
+            <View style={styles.actions}>
+              <Button title="＋ グループ作成" onPress={() => router.push('/groups/create' as Href)} style={styles.action} />
+              <Button title="招待コードで参加" variant="outline" onPress={() => router.push('/groups/join' as Href)} style={styles.action} />
+            </View>
           </View>
-        ))}
-      </View>
-    </ThemedView>
+        </View>
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    alignItems: 'stretch',
-    justifyContent: 'flex-start',
-    padding: 24,
-    paddingTop: 60,
-  },
-  header: {
-    position: 'absolute',
-    top: 24,
-    left: 24,
-    right: 24,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  headerTitle: {
-    fontSize: 40,
-    lineHeight: 48,
-  },
-  headerActions: {
-    flexDirection: 'row',
-    gap: 18,
-  },
-  iconButton: {
-    width: 66,
-    height: 66,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 33,
-    backgroundColor: '#F1F4F5',
-  },
-  status: {
-    marginTop: 12,
-  },
-  userList: {
-    marginTop: 24,
-    gap: 12,
-  },
-  userRow: {
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#cccccc',
-    paddingBottom: 12,
-    gap: 2,
-  },
-  button: {
-    marginTop: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 18,
-    backgroundColor: '#11181C',
-    paddingVertical: 12,
-  },
-  buttonLabel: {
-    fontSize: 48,
-    lineHeight: 72,
-  },
-  buttonPressed: {
-    opacity: 0.7,
-  },
+  safeArea: { flex: 1, backgroundColor: '#f7f9f6' }, scroll: { flexGrow: 1 },
+  content: { width: '100%', maxWidth: 430, flex: 1, alignSelf: 'center' },
+  header: { height: 64, paddingHorizontal: 24, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  brand: { color: DesignTokens.colors.primary, fontSize: 26, fontWeight: '800' },
+  greeting: { color: DesignTokens.colors.muted, fontSize: 13 },
+  body: { paddingHorizontal: 24, paddingTop: 12, paddingBottom: 24, gap: 16 },
+  availability: { minHeight: 100, borderRadius: 16, backgroundColor: DesignTokens.colors.primary, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
+  availabilityOn: { backgroundColor: DesignTokens.colors.secondary, borderWidth: 1, borderColor: DesignTokens.colors.primary },
+  availabilityText: { color: '#fff', fontSize: 27, fontWeight: '800' }, availabilityTextOn: { color: DesignTokens.colors.primary },
+  disabled: { opacity: 0.55 }, timerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  timerLabel: { flex: 1, color: DesignTokens.colors.primary, fontSize: 12, fontWeight: '700' },
+  extendButton: { minHeight: 38, paddingHorizontal: 10 },
+  timerLink: { color: DesignTokens.colors.muted, fontSize: 12 }, sectionHeader: { flexDirection: 'row', gap: 8, alignItems: 'center' },
+  sectionTitle: { color: DesignTokens.colors.muted, fontSize: 12, fontWeight: '700' }, count: { color: DesignTokens.colors.muted, fontSize: 12 },
+  state: { marginVertical: 12 }, error: { color: DesignTokens.colors.danger, padding: 12, backgroundColor: DesignTokens.colors.dangerBackground, borderRadius: 12 },
+  empty: { color: DesignTokens.colors.muted, fontSize: 13, paddingVertical: 8 }, actions: { flexDirection: 'row', gap: 10 }, action: { flex: 1, minHeight: 52 },
 });

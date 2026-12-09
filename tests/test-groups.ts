@@ -14,7 +14,7 @@ it('uses a unique version for every Supabase migration', () => {
   assert.equal(new Set(versions).size, versions.length, 'Supabase migration versions must not collide');
 });
 
-const roomId = '11111111-1111-4111-8111-111111111111';
+const roomId = 'a1b2c3d4-e5f6-4789-8abc-def012345678';
 describe('Group API authorization and contracts', () => {
   let server: Server;
   let base: string;
@@ -27,6 +27,7 @@ describe('Group API authorization and contracts', () => {
     deps = {
       getUserId: async () => ({ userId: 'actor', error: null }),
       isMember: async () => true,
+      getDetails: async (actor, room) => ({ id: room, name: 'Friends', isCreator: actor === 'actor' }),
       consumeRate: async (key) => { rateCalls.push(key); return true; },
       rateSecret: 'test-only-secret',
       execute: async (operation, actor, args) => {
@@ -57,7 +58,7 @@ describe('Group API authorization and contracts', () => {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   it('requires authentication on every route', async () => {
-    for (const [path, method] of [['', 'GET'], ['', 'POST'], ['/join', 'POST'], [`/${roomId}/members`, 'GET'], [`/${roomId}/invite-code`, 'GET'], [`/${roomId}/members/me`, 'DELETE'], [`/${roomId}`, 'PATCH']]) {
+    for (const [path, method] of [['', 'GET'], ['', 'POST'], ['/join', 'POST'], [`/${roomId}`, 'GET'], [`/${roomId}/members`, 'GET'], [`/${roomId}/invite-code`, 'GET'], [`/${roomId}/members/me`, 'DELETE'], [`/${roomId}`, 'PATCH']]) {
       assert.equal((await fetch(base + path, { method })).status, 401);
     }
     assert.equal(calls.length, 0); assert.equal(rateCalls.length, 0);
@@ -116,10 +117,28 @@ describe('Group API authorization and contracts', () => {
   });
   it('checks membership before members, invitation retrieval and leave', async () => {
     deps.isMember = async () => false;
-    for (const [path, method] of [[`/${roomId}/members`, 'GET'], [`/${roomId}/invite-code`, 'GET'], [`/${roomId}/members/me`, 'DELETE'], [`/${roomId}`, 'PATCH']]) {
+    for (const [path, method] of [[`/${roomId}`, 'GET'], [`/${roomId}/members`, 'GET'], [`/${roomId}/invite-code`, 'GET'], [`/${roomId}/members/me`, 'DELETE'], [`/${roomId}`, 'PATCH']]) {
       assert.equal((await request(path, method)).status, 404);
     }
     assert.equal(calls.length, 0);
+  });
+  it('returns group metadata and creator status only after current membership is confirmed', async () => {
+    const response = await request(`/${roomId}`);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { id: roomId, name: 'Friends', is_creator: true });
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+  });
+  it('normalizes uppercase group UUIDs before membership and metadata checks', async () => {
+    const uppercase = roomId.toUpperCase();
+    let membershipRoom = '';
+    let detailsRoom = '';
+    deps.isMember = async (_user, room) => { membershipRoom = room; return true; };
+    deps.getDetails = async (_user, room) => { detailsRoom = room; return { id: room, name: 'Friends', isCreator: true }; };
+    const response = await request(`/${uppercase}`);
+    assert.equal(response.status, 200);
+    assert.equal(membershipRoom, roomId);
+    assert.equal(detailsRoom, roomId);
+    assert.deepEqual(await response.json(), { id: roomId, name: 'Friends', is_creator: true });
   });
   it('propagates transactional rename authorization from the transactional RPC', async () => {
     deps.execute = async () => ({ status: 403, data: { error: 'Creator access required' } });

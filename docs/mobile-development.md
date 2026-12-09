@@ -21,7 +21,7 @@ This document prepares existing infrastructure; it does not authorize builds, DB
 
 Preview is reserved, not ready for use: no preview variables are registered, and a device-trusted local HTTPS endpoint is not supplied by Phase 1. Do not point preview at production to bypass missing dev setup. Do not use preview for HTTP LAN testing.
 
-app.config.js validates explicit native targets. Missing values, unknown/mismatched profile, wrong project origin, server key, invalid URL, userinfo/query/fragment and unexpected API path fail with variable names only. API accepts root or /api (trailing slash allowed); lib/api-base.ts already appends /api exactly once. It remains unchanged. Development/preview allow RFC1918 IPv4 only (10/8, 172.16/12, 192.168/16); localhost, public hosts, .local names and IPv6 are deliberately unsupported in this phase. Set the current PC address outside source control. A validated address identifies a range, not an authenticated server: use a trusted LAN, managed devices and synthetic data.
+app.config.js validates explicit native targets. Missing values, unknown/mismatched profile, wrong project origin, server key, invalid URL, userinfo/query/fragment and unexpected API path fail with variable names only. API accepts root or /api (trailing slash allowed); lib/api-base.ts already appends /api exactly once. It remains unchanged. Development/preview allow RFC1918 IPv4 only (10/8, 172.16/12, 192.168/16); localhost, public hosts, .local names and IPv6 are deliberately unsupported in this phase. The development-only HTTP exception also permits Bearer-authenticated API requests and is a temporary risk acceptance, not transport security. Use it only on a trusted LAN with the development Supabase project, dedicated test accounts and synthetic data. Never distribute an HTTP-enabled development build to friends or other external testers. Private IPv4 validation does not authenticate the server or prevent on-path interception/spoofing; credentials and API traffic can be observed or modified on an untrusted or compromised LAN. Preview remains HTTPS-only and production remains restricted to the configured production HTTPS origin. Set the current PC address outside source control. HTTPS for the complete development API is tracked as follow-up work.
 
 Publishable sb_publishable_* keys are opaque: the guard cannot prove their project pairing. Legacy JWT keys must claim anon and the matching ref, but this is configuration checking, not cryptographic JWT verification. Obtain the correct public key from the selected project's settings. Secret/service-role keys must never be EXPO_PUBLIC_*.
 
@@ -74,7 +74,11 @@ ATS and iOS local-network privacy consent are separate. Accept the local network
 - Cold launch/full reload with matching settings succeeds; stale manifest/bundle combinations stop before auth/API calls, without displaying keys or URLs.
 - Preview/production generated settings contain no development exceptions. Device testing must confirm the intended restriction rather than infer it from JavaScript tests.
 
-JS/plugin/Babel tests do not establish generated binary or OS behavior. Android emulator reachability is not evidence for physical devices. A development HTTP path carries session-bearing API traffic without TLS, so keep it on the approved trusted LAN with synthetic accounts.
+JS/plugin/Babel tests do not establish generated binary or OS behavior. Android emulator reachability is not evidence for physical devices. The development HTTP exception carries session-bearing API traffic without TLS; restrict use to the approved trusted LAN, development Supabase, dedicated test accounts and synthetic data. Do not distribute this build outside the development team.
+
+### Follow-up: HTTPS for the complete development API
+
+Replace the temporary development LAN HTTP exception with a device-trusted HTTPS endpoint for the entire API, including ordinary authenticated requests and device-recovery requests. Configure and verify certificate trust on managed Android and iOS test devices without disabling TLS validation. Until that work is complete, keep Preview and production HTTPS-only and do not distribute HTTP-enabled development builds to friends or external testers.
 
 ## Development native authentication: pending DB/operator work
 

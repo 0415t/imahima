@@ -12,10 +12,17 @@ for (const [name, input, expected] of cases) {
     });
 }
 
-function authFixture(reject = false, databaseError = false) {
+test('normalizes very long leading and trailing whitespace without changing the value', () => {
+    const implementation = readFileSync(new URL('../lib/display-name.ts', import.meta.url), 'utf8');
+    assert.doesNotMatch(implementation, /points\.shift\(/, 'leading trim must not repeatedly shift a code-point array');
+    const padding = ' '.repeat(100_000);
+    assert.equal(normalizeDisplayName(`${padding}A${padding}`), 'A');
+});
+
+function authFixture(reject = false, databaseError = false, session: unknown = null) {
     const calls: unknown[] = [];
-    const auth = loadSource<{ signUpUser(email: string, password: string, name?: string): Promise<{ user: unknown; error: Error | null }> }>('lib/auth.ts', {
-        './display-name': { normalizeDisplayName },
+    const auth = loadSource<{ signUpUser(email: string, password: string, name?: string): Promise<{ user: unknown; session: unknown; error: Error | null }> }>('lib/auth.ts', {
+    './display-name': { normalizeDisplayName },
         './logout': { logoutFlow: { async authenticate(operation: () => Promise<unknown>) {
             calls.push('authenticate');
             if (reject) throw new Error('logout-pending');
@@ -23,7 +30,7 @@ function authFixture(reject = false, databaseError = false) {
         } } },
         './supabase': { supabase: { auth: { async signUp(input: unknown) {
             calls.push(input);
-            return { data: { user: databaseError ? null : { id: 'user' } }, error: databaseError ? new Error('Database error saving new user') : null };
+            return { data: { user: databaseError ? null : { id: 'user' }, session }, error: databaseError ? new Error('Database error saving new user') : null };
         } } } },
     });
     return { auth, calls };
@@ -35,6 +42,13 @@ test('signup sends normalized metadata inside the existing authentication guard'
     assert.equal(JSON.stringify(calls), JSON.stringify(['authenticate', {
         email: 'a@example.test', password: 'password', options: { data: { username: '太郎' } },
     }]));
+});
+
+test('signup returns its session so the UI can distinguish confirmed and email-pending accounts', async () => {
+    const session = { access_token: 'session-token' };
+    const auth = authFixture(false, false, session).auth;
+    assert.equal((await auth.signUpUser('a@example.test', 'password', '太郎')).session, session);
+    assert.equal((await auth.signUpUser('b@example.test', 'password', '花子')).session, session);
 });
 
 test('invalid and legacy missing names cause no authentication or HTTP operation', async () => {

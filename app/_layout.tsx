@@ -218,13 +218,14 @@ export default function RootLayout() {
               ? ({ children, route }) => {
                 if (route.name === 'index' || route.name === '(tabs)') return <>{children}</>;
                 if (authGate) return authGate;
-                if (!session && route.name !== 'sign-in') return <Redirect href="/sign-in" />;
-                if (session && route.name === 'sign-in') return <Redirect href="/(tabs)/home" />;
+                if (!session && route.name !== 'sign-in' && route.name !== 'email-confirmation') return <Redirect href="/sign-in" />;
+                if (session && (route.name === 'sign-in' || route.name === 'email-confirmation')) return <Redirect href="/(tabs)/home" />;
                 return <>{children}</>;
               }
               : undefined}>
             <Stack.Protected guard={isWeb || !session}>
               <Stack.Screen name="sign-in" options={{ headerShown: false }} />
+              <Stack.Screen name="email-confirmation" options={{ headerShown: false }} />
             </Stack.Protected>
             <Stack.Protected guard={isWeb || Boolean(userId)}>
               <Stack.Screen name="(tabs)" options={{ headerShown: false }} />

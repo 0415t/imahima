@@ -1,0 +1,40 @@
+export const DesignTokens = {
+  colors: {
+    primary: '#16775a',
+    secondary: '#e3f5e9',
+    text: '#203d36',
+    muted: '#6b7c76',
+    border: '#dfe7df',
+    dangerBackground: '#fff0ee',
+    danger: '#b84949',
+    surface: '#ffffff',
+  },
+  spacing: {
+    unit: 8,
+    small: 8,
+    medium: 12,
+    large: 16,
+    page: 24,
+  },
+  radii: {
+    input: 14,
+    button: 16,
+    card: 18,
+  },
+  sizes: {
+    buttonHeight: 52,
+    inputHeight: 54,
+    switchWidth: 48,
+    switchHeight: 28,
+    groupSymbol: 44,
+    navigationHeight: 78,
+    navigationIcon: 24,
+  },
+  typography: {
+    button: 15,
+    input: 14,
+    groupTitle: 15,
+    groupSubtitle: 12,
+    navigationLabel: 10,
+  },
+} as const;

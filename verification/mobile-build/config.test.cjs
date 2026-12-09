@@ -2,6 +2,7 @@ const { Buffer } = require('node:buffer');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const configure = require('../../app.config.js');
+const { isAllowedMobileApi } = require('../../lib/api-transport-policy.cjs');
 const base = require('../../app.json').expo;
 const eas = require('../../eas.json');
 const tracked = ['IMAHIMA_APP_ENV', 'EAS_BUILD_PROFILE', 'EAS_BUILD', 'EXPO_PUBLIC_SUPABASE_URL', 'EXPO_PUBLIC_SUPABASE_ANON_KEY', 'EXPO_PUBLIC_API_URL', 'GOOGLE_SERVICES_JSON'];
@@ -35,6 +36,34 @@ test('production APK profile inherits production configuration and maps to produ
   assert.equal(config.android.package, 'com.imahima.app');
   const lan = config.plugins.find(item => Array.isArray(item) && item[0] === './plugins/with-development-lan.cjs');
   assert.equal(lan[1].enabled, false);
+});
+test('EAS profile and app target matrix rejects every mismatched pair', () => {
+  const validPairs = new Set([
+    'development:development',
+    'preview:preview',
+    'production:production',
+    'production-apk:production',
+  ]);
+  for (const profile of ['development', 'preview', 'production', 'production-apk']) {
+    for (const target of ['development', 'preview', 'production']) {
+      const env = { ...fixture(target), EAS_BUILD_PROFILE: profile };
+      const pair = `${profile}:${target}`;
+      if (validPairs.has(pair)) assert.doesNotThrow(() => resolve(env), pair);
+      else assert.throws(() => resolve(env), /profile/i, pair);
+    }
+  }
+});
+test('production-apk applies the production API transport restriction', () => {
+  assert.throws(() => resolve({
+    ...fixture('production'),
+    EAS_BUILD_PROFILE: 'production-apk',
+    EXPO_PUBLIC_API_URL: 'http://192.168.42.10:3000',
+  }), /EXPO_PUBLIC_API_URL/);
+  assert.throws(() => resolve({
+    ...fixture('production'),
+    EAS_BUILD_PROFILE: 'production-apk',
+    EXPO_PUBLIC_API_URL: 'https://other.example.com',
+  }), /EXPO_PUBLIC_API_URL/);
 });
 test('unmarked Web configuration preserves identity, plugins and Firebase override', () => {
   const result = resolve({ GOOGLE_SERVICES_JSON: './offline-firebase.json' });
@@ -71,9 +100,27 @@ test('development accepts only private IPv4 origins and optional /api', () => {
   for (const host of ['10.0.0.2', '172.16.0.2', '172.31.255.254', '192.168.1.2']) {
     resolve({ ...fixture(), EXPO_PUBLIC_API_URL: 'http://' + host + ':3000/api/' });
   }
-  for (const url of ['http://localhost:3000', 'http://127.0.0.1:3000', 'http://0.0.0.0:3000', 'http://172.32.0.1:3000', 'http://8.8.8.8', 'http://example.com', 'http://192.168.1.2/other', 'http://u:pw@192.168.1.2', 'http://192.168.1.2?secret=x', 'http://192.168.1.2#x', 'not-a-url']) {
+  for (const url of ['http://localhost:3000', 'http://127.0.0.1:3000', 'http://0.0.0.0:3000', 'http://172.32.0.1:3000', 'http://192.168.999.1:3000', 'http://8.8.8.8', 'http://example.com', 'http://192.168.1.2/other', 'http://u:pw@192.168.1.2', 'http://192.168.1.2?secret=x', 'http://192.168.1.2#x', 'not-a-url']) {
     assert.throws(() => resolve({ ...fixture(), EXPO_PUBLIC_API_URL: url }), /EXPO_PUBLIC_API_URL/);
   }
+});
+test('shared runtime/build API policy permits LAN HTTP only for development and requires the production origin', () => {
+  assert.equal(isAllowedMobileApi('http://192.168.42.10:3000', 'development'), true);
+  assert.equal(isAllowedMobileApi('http://10.2.3.4/api', 'development'), true);
+  assert.equal(isAllowedMobileApi('https://192.168.42.10:3000', 'preview'), true);
+  assert.equal(isAllowedMobileApi('https://dynamic-trust-production-98aaf997.up.railway.app', 'production'), true);
+  for (const [url, target] of [
+    ['http://192.168.42.10:3000', 'preview'],
+    ['http://192.168.42.10:3000', 'production'],
+    ['https://192.168.42.10:3000', 'production'],
+    ['https://dynamic-trust-production-98aaf997.up.railway.app', 'preview'],
+    ['http://8.8.8.8:3000', 'development'],
+    ['http://192.168.999.1:3000', 'development'],
+    ['http://user:password@192.168.42.10:3000', 'development'],
+    ['http://192.168.42.10:3000?token=secret', 'development'],
+    ['http://192.168.42.10:3000/other', 'development'],
+    ['http://192.168.42.10:3000', 'unknown'],
+  ]) assert.equal(isAllowedMobileApi(url, target), false, `${target} must reject ${url}`);
 });
 test('production rejects local/wrong origins and preview rejects HTTP', () => {
   for (const url of ['http://192.168.1.2', 'http://dynamic-trust-production-98aaf997.up.railway.app', 'https://other.up.railway.app']) {

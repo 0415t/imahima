@@ -1,6 +1,12 @@
 import Constants from 'expo-constants';
 
-type NativeEnvironment = Readonly<{ supabaseUrl: string; supabaseAnonKey: string; apiUrl: string }>;
+// The same dependency-free CommonJS policy is consumed by app.config at build time.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { isAllowedMobileApi } = require('./api-transport-policy.cjs') as {
+    isAllowedMobileApi(raw: string, environment: string): boolean;
+};
+
+type NativeEnvironment = Readonly<{ environment: 'development' | 'preview' | 'production'; supabaseUrl: string; supabaseAnonKey: string; apiUrl: string }>;
 function readNativeEnvironment(extra: unknown, bundled: Partial<NativeEnvironment>): NativeEnvironment {
     const manifest = extra as { mobileEnvironment?: unknown; mobileBuildSettings?: Partial<NativeEnvironment> } | null | undefined;
     if (!manifest || !['development', 'preview', 'production'].includes(String(manifest.mobileEnvironment))) {
@@ -13,10 +19,14 @@ function readNativeEnvironment(extra: unknown, bundled: Partial<NativeEnvironmen
             throw new Error('Native environment mismatch: ' + field);
         }
     }
+    if (!isAllowedMobileApi(snapshot!.apiUrl!, String(manifest.mobileEnvironment))) {
+        throw new Error('Native environment mismatch: apiUrl');
+    }
     return Object.freeze({
         supabaseUrl: snapshot!.supabaseUrl!,
         supabaseAnonKey: snapshot!.supabaseAnonKey!,
         apiUrl: snapshot!.apiUrl!,
+        environment: manifest!.mobileEnvironment as NativeEnvironment['environment'],
     });
 }
 
