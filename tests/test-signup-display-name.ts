@@ -12,6 +12,13 @@ for (const [name, input, expected] of cases) {
     });
 }
 
+test('normalizes very long leading and trailing whitespace without changing the value', () => {
+    const implementation = readFileSync(new URL('../lib/display-name.ts', import.meta.url), 'utf8');
+    assert.doesNotMatch(implementation, /points\.shift\(/, 'leading trim must not repeatedly shift a code-point array');
+    const padding = ' '.repeat(100_000);
+    assert.equal(normalizeDisplayName(`${padding}A${padding}`), 'A');
+});
+
 function authFixture(reject = false, databaseError = false, session: unknown = null) {
     const calls: unknown[] = [];
     const auth = loadSource<{ signUpUser(email: string, password: string, name?: string): Promise<{ user: unknown; session: unknown; error: Error | null }> }>('lib/auth.ts', {

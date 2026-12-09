@@ -67,17 +67,20 @@ export function normalizeDisplayName(value: unknown): string {
     const points = Array.from(value, character => character.codePointAt(0)!);
     // Reject controls BEFORE trimming: a trailing newline must never be accepted.
     if (points.some(n => within(n, blocked))) throw invalid();
-    while (points.length && within(points[0], spaces)) points.shift();
-    while (points.length && within(points[points.length - 1], spaces)) points.pop();
-    if (points.length < 1 || points.length > 30) throw invalid();
-    for (let i = 0; i < points.length; i++) {
-        const n = points[i];
-        const keycap = n === 0xfe0f && points[i + 1] === 0x20e3 &&
-            within(points[i - 1], [[0x23, 0x23], [0x2a, 0x2a], [0x30, 0x39]]);
-        if ((n === 0xfe0e || n === 0xfe0f) && !emoji(points[i - 1]) && !keycap) throw invalid();
-        if (n === 0x200d && (!(emoji(points[i - 1]) ||
-            ((points[i - 1] === 0xfe0e || points[i - 1] === 0xfe0f) && emoji(points[i - 2]))) ||
-            !emoji(points[i + 1]))) throw invalid();
+    let start = 0;
+    let end = points.length;
+    while (start < end && within(points[start], spaces)) start += 1;
+    while (end > start && within(points[end - 1], spaces)) end -= 1;
+    const normalized = points.slice(start, end);
+    if (normalized.length < 1 || normalized.length > 30) throw invalid();
+    for (let i = 0; i < normalized.length; i++) {
+        const n = normalized[i];
+        const keycap = n === 0xfe0f && normalized[i + 1] === 0x20e3 &&
+            within(normalized[i - 1], [[0x23, 0x23], [0x2a, 0x2a], [0x30, 0x39]]);
+        if ((n === 0xfe0e || n === 0xfe0f) && !emoji(normalized[i - 1]) && !keycap) throw invalid();
+        if (n === 0x200d && (!(emoji(normalized[i - 1]) ||
+            ((normalized[i - 1] === 0xfe0e || normalized[i - 1] === 0xfe0f) && emoji(normalized[i - 2]))) ||
+            !emoji(normalized[i + 1]))) throw invalid();
     }
-    return String.fromCodePoint(...points);
+    return String.fromCodePoint(...normalized);
 }

@@ -34,6 +34,7 @@ export default function TimerSettingsScreen() {
   const [customSelected, setCustomSelected] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const focused = useRef(false);
   const focusGeneration = useRef(0);
 
@@ -58,6 +59,8 @@ export default function TimerSettingsScreen() {
     }
     setIsSaving(true);
     setError(null);
+    setNotice(null);
+    const requestedAt = Date.now();
     try {
       const { data } = await supabase.auth.getSession();
       const base = apiBaseUrl();
@@ -67,7 +70,16 @@ export default function TimerSettingsScreen() {
         body: JSON.stringify({ is_free: true, duration_minutes: selectedDuration }),
       });
       if (!response.ok) throw new Error();
-      if (isCurrent()) router.replace('/(tabs)/home');
+      const result = await response.json() as { is_free?: unknown; free_until?: unknown };
+      const expectedUntil = selectedDuration === null ? null : requestedAt + selectedDuration * 60_000;
+      const actualUntil = typeof result.free_until === 'string' ? Date.parse(result.free_until) : result.free_until === null ? null : NaN;
+      const applied = result.is_free === true && (expectedUntil === null
+        ? actualUntil === null
+        : typeof actualUntil === 'number' && Number.isFinite(actualUntil) && Math.abs(actualUntil - expectedUntil) <= 60_000);
+      if (isCurrent()) {
+        if (applied) router.replace('/(tabs)/home');
+        else setNotice('現在の暇タイマーが維持されたため、選択した時間は適用されませんでした。ホーム画面で残り時間をご確認ください。');
+      }
     } catch {
       if (isCurrent()) setError('暇状態を更新できませんでした。もう一度お試しください。');
     } finally {
@@ -104,6 +116,7 @@ export default function TimerSettingsScreen() {
               <Text style={styles.description}>1〜1440分の整数で入力してください。</Text>
             </> : null}
             {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+            {notice ? <Text accessibilityRole="alert" style={styles.error}>{notice}</Text> : null}
             <Button title="この設定で暇ONにする" loading={isSaving} disabled={isSaving || availabilityOperationLock.isLocked()} onPress={() => void startAvailability()} />
           </View>
         </View>

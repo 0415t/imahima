@@ -111,7 +111,7 @@ function loadTimerSettings() {
   };
   const screen = loadSource('app/(tabs)/timer-settings.tsx', {
     react,
-    'expo-router': { useRouter: () => ({ back() { backs++; }, replace() { replacements++; } }), useFocusEffect: callback => {
+    'expo-router': { Link: 'link', useRouter: () => ({ back() { backs++; }, replace() { replacements++; } }), useFocusEffect: callback => {
       if (focusCallback !== callback) { focusCleanup?.(); focusCallback = callback; focusCleanup = callback(); }
     } },
     'react-native': { Pressable: 'pressable', ScrollView: 'scroll', StyleSheet: { create: styles => styles }, Text: 'text', View: 'view' },
@@ -125,7 +125,7 @@ function loadTimerSettings() {
   return {
     render,
     fail() { rejectRequest(new Error('network')); },
-    succeed() { resolveRequest({ ok: true }); },
+    succeed(result = { is_free: true, free_until: new Date(Date.now() + 60 * 60_000).toISOString() }) { resolveRequest({ ok: true, json: async () => result }); },
     get replacements() { return replacements; },
     get backs() { return backs; },
     get requestCount() { return requestCount; },
@@ -232,9 +232,13 @@ function loadHomeScreen() {
 function loadNotificationSettings() {
   const states = [];
   const refs = [];
+  const callbacks = [];
   let cursor = 0;
+  let callbackCursor = 0;
   let effectCursor = 0;
   const effectSlots = [];
+  let focusCallback;
+  let focusCleanup;
   const updates = [];
   const react = {
     createElement,
@@ -244,6 +248,12 @@ function loadNotificationSettings() {
       return [states[index], next => { states[index] = typeof next === 'function' ? next(states[index]) : next; }];
     },
     useRef(initial) { const index = cursor++; return refs[index] ??= { current: initial }; },
+    useCallback(fn, deps) {
+      const index = callbackCursor++;
+      const previous = callbacks[index];
+      if (!previous || deps.length !== previous.deps.length || deps.some((value, key) => !Object.is(value, previous.deps[key]))) callbacks[index] = { deps, value: fn };
+      return callbacks[index].value;
+    },
     useEffect(callback, deps = []) {
       const index = effectCursor++;
       const previous = effectSlots[index];
@@ -255,7 +265,9 @@ function loadNotificationSettings() {
   };
   const screen = loadSource('app/(tabs)/account/settings.tsx', {
     react,
-    'expo-router': { useRouter: () => ({ replace() {}, push() {}, back() {} }) },
+    'expo-router': { useRouter: () => ({ replace() {}, push() {}, back() {} }), useFocusEffect: callback => {
+      if (focusCallback !== callback) { focusCleanup?.(); focusCallback = callback; focusCleanup = callback(); }
+    } },
     'react-native': { ActivityIndicator: 'spinner', Modal: 'modal', StyleSheet: { create: styles => styles }, Text: 'text', View: 'view' },
     '@/components/screen-layout': { ScreenLayout: 'screen-layout' },
     '@/components/ui/button': { Button: 'button' }, '@/components/ui/switch': { Switch: 'switch' },
@@ -265,13 +277,13 @@ function loadNotificationSettings() {
       getNotificationSettings: async () => ({ member_free: true, chat_message: true, free_end: true }),
       updateNotificationSetting(key, value) { return new Promise(resolve => updates.push({ key, value, resolve })); },
     },
-    '@/lib/logout': { logoutFlow: { signOut: async () => ({ error: null }) } },
+    '@/lib/logout': { logoutFlow: { revision: () => 0, signOut: async () => ({ error: null }) } },
     '@/lib/operation-lock': loadSource('lib/operation-lock.ts', {}),
   }, { React: react });
   return {
-    render() { cursor = 0; effectCursor = 0; return screen.default(); },
+    render() { cursor = 0; callbackCursor = 0; effectCursor = 0; return screen.default(); },
     updates,
-    cleanup() { effectSlots.forEach(effect => effect?.cleanup?.()); },
+    cleanup() { focusCleanup?.(); effectSlots.forEach(effect => effect?.cleanup?.()); },
   };
 }
 
@@ -373,6 +385,7 @@ function loadChatScreen() {
 function loadSwitch(platform = 'web') {
   return loadModule('components/ui/switch.tsx', {
     'expo-image': { Image: 'image' },
+    'expo-router': { Link: 'link' },
     'react-native': { Platform: { OS: platform }, Pressable: 'pressable', StyleSheet: { create: (styles) => styles } },
     '@/constants/design-tokens': { DesignTokens: { sizes: { switchWidth: 48, switchHeight: 28 } } },
     '@/assets/figma/ui-kit/switch-on.svg': 'switch-on',
@@ -411,6 +424,7 @@ function loadBottomNavigation(platform, routeOptions, otherRouteOptions = {}) {
   };
   const navigationModule = loadModule('components/navigation/bottom-navigation.tsx', {
     react: { useEffect, useState },
+    'expo-router': { Link: 'link' },
     'expo-image': { Image: 'image' },
     'expo-router/build/react-navigation/bottom-tabs': {},
     'react-native': {
@@ -485,7 +499,7 @@ test('tab navigation uses history so nested tab routes can return to their origi
 
 test('shared screen scroll view keeps the first keyboard tap for buttons', () => {
   const screen = loadModule('components/screen-layout.tsx', {
-    'react-native': { ScrollView: 'scroll', StyleSheet: { create: value => value }, Text: 'text', View: 'view' },
+    'react-native': { Platform: { OS: 'ios' }, ScrollView: 'scroll', StyleSheet: { create: value => value }, Text: 'text', View: 'view' },
     'react-native-safe-area-context': { SafeAreaView: 'safe-area' },
     '@/constants/design-tokens': { DesignTokens: { colors: { surface: '#fff' }, spacing: { page: 16 } } },
   });
@@ -496,6 +510,21 @@ test('shared screen scroll view keeps the first keyboard tap for buttons', () =>
   };
   const scroll = find(screen.ScreenLayout({ title: 'test' }));
   assert.equal(scroll.props.keyboardShouldPersistTaps, 'handled');
+  assert.equal(scroll.props.automaticallyAdjustKeyboardInsets, true);
+});
+
+test('shared screen enables keyboard insets only on iOS', () => {
+  const make = OS => loadModule('components/screen-layout.tsx', {
+    'react-native': { Platform: { OS }, ScrollView: 'scroll', StyleSheet: { create: value => value }, Text: 'text', View: 'view' },
+    'react-native-safe-area-context': { SafeAreaView: 'safe-area' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { surface: '#fff' }, spacing: { page: 16 } } },
+  });
+  for (const OS of ['android', 'web']) {
+    const tree = make(OS).ScreenLayout({ title: 'test' });
+    const scroll = tree.children[0];
+    assert.equal(scroll.props.automaticallyAdjustKeyboardInsets, false);
+    assert.equal(scroll.props.keyboardShouldPersistTaps, 'handled');
+  }
 });
 
 test('loading button retains a title-based accessibility label and honors overrides', () => {
@@ -605,6 +634,24 @@ test('custom timer rejects empty, fractional, and out-of-range values before sen
     await new Promise(setImmediate);
     assert.equal(screen.requestCount, 0, `must reject ${JSON.stringify(minutes)}`);
   }
+});
+
+test('timer settings reports when the API preserved a different already-active deadline', async () => {
+  const screen = loadTimerSettings();
+  const findButton = node => {
+    if (!node || typeof node !== 'object') return;
+    if (node.type === 'button' && node.props?.loading !== undefined) return node;
+    for (const child of node.children ?? []) {
+      const found = Array.isArray(child) ? child.map(findButton).find(Boolean) : findButton(child);
+      if (found) return found;
+    }
+  };
+  findButton(screen.render()).props.onPress();
+  await new Promise(setImmediate);
+  screen.succeed({ is_free: true, free_until: new Date(Date.now() + 2 * 60 * 60_000).toISOString() });
+  await new Promise(setImmediate);
+  assert.match(JSON.stringify(screen.render()), /現在の暇タイマーが維持された/);
+  assert.equal(screen.replacements, 0, 'a preserved prior deadline should remain visible for the user to review');
 });
 
 test('timer save cannot be repeated and does not navigate after blur or authentication revision change', async () => {
@@ -977,6 +1024,20 @@ test('bottom navigation remains available on routes without an icon and hides on
   assert.match(JSON.stringify(exploreBar), /groups-(?:active|inactive)/);
   nav.setRouteOptions({ tabBarStyle: { display: 'none' } });
   assert.equal(nav.render(0), null);
+});
+
+test('Web bottom navigation uses semantic links and marks the active destination', () => {
+  const nav = loadBottomNavigation('web', {});
+  const tree = nav.render(1);
+  assert.equal(tree.props.role, 'navigation');
+  const links = tree.children[0].children[0].filter(Boolean);
+  assert.equal(links.length, 2);
+  assert.equal(links[0].type, 'link');
+  assert.equal(links[0].props.href, '/home');
+  assert.equal(links[0].props['aria-current'], undefined);
+  assert.equal(links[1].props.href, '/groups');
+  assert.equal(links[1].props['aria-current'], 'page');
+  assert.equal(links[1].children[0].props.accessibilityRole, 'link');
 });
 
 test('Web switch toggles with Space only, prevents browser activation, and ignores disabled input', () => {

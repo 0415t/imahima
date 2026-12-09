@@ -45,6 +45,7 @@ function createFocusedScreen(path: string, modules: Record<string, unknown>, glo
     '@/lib/availability-events': { subscribeAvailabilityChanged: () => () => {}, ...(modules['@/lib/availability-events'] as object | undefined) },
     '@/lib/operation-lock': { getSharedOperationLock, ...(modules['@/lib/operation-lock'] as object | undefined) },
     '@/lib/logout': { logoutFlow: { revision: () => 0 }, ...(modules['@/lib/logout'] as object | undefined) },
+    '@/lib/home-state': { isEffectivelyFree: (isFree: boolean, freeUntil: string | null, now = Date.now()) => Boolean(isFree && (freeUntil === null || Date.parse(freeUntil) > now)), ...(modules['@/lib/home-state'] as object | undefined) },
     react,
     'expo-router': { useRouter: () => ({ back() {}, push() {}, replace() {} }), useLocalSearchParams: () => ({ id: 'group-1' }), useFocusEffect(effect: () => (() => void) | undefined) {
       if (focused !== effect) { cleanup?.(); focused = effect; cleanup = effect(); }
@@ -95,9 +96,128 @@ it('does not let an older groups-list retry overwrite the latest response', asyn
   } finally { screen.unmount(); }
 });
 
+it('waits for a profile edit before fetching account data while group count loads independently', async () => {
+  const profileLock = getSharedOperationLock('account:profile-edit');
+  assert.equal(profileLock.acquire(), true);
+  let profileReads = 0;
+  let groupCountReads = 0;
+  const screen = createFocusedScreen('app/(tabs)/account.tsx', {
+    'react-native': { ActivityIndicator: 'spinner', Pressable: 'pressable', StyleSheet: { create: (value: unknown) => value }, Text: 'text', View: 'view' },
+    '@/components/screen-layout': { ScreenLayout: 'layout' }, '@/components/ui/button': { Button: 'button' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', secondary: '#e3f5e9', text: '#203d36', muted: '#6b7c76', border: '#dfe7df', danger: '#b84949', dangerBackground: '#fff0ee' } } },
+    '@/lib/account-api': { getAccountProfile: async () => { profileReads++; return { profile: { id: 'self', username: 'Fresh', is_free: false, free_until: null }, email: 'me@example.test' }; } },
+    '@/lib/groups-api': { countGroups: async () => { groupCountReads++; return 4; } },
+    '@/lib/operation-lock': { getSharedOperationLock },
+    '@/lib/home-state': { isEffectivelyFree: () => false },
+  });
+  try {
+    screen.render(); await setImmediate();
+    assert.equal(profileReads, 0, 'account profile must wait for the in-flight edit');
+    assert.equal(groupCountReads, 1, 'profile locking must not block the independent group-count request');
+    profileLock.release(); await setImmediate(); await setImmediate();
+    assert.equal(profileReads, 1);
+    assert.match(JSON.stringify(screen.render()), /Fresh/);
+  } finally { profileLock.release(); screen.unmount(); }
+});
+
+it('does not start a profile read after focus and authentication change while waiting for an edit', async () => {
+  const profileLock = getSharedOperationLock('account:profile-edit');
+  assert.equal(profileLock.acquire(), true);
+  let revision = 1, profileReads = 0;
+  const screen = createFocusedScreen('app/(tabs)/account.tsx', {
+    'react-native': { ActivityIndicator: 'spinner', Pressable: 'pressable', StyleSheet: { create: (value: unknown) => value }, Text: 'text', View: 'view' },
+    '@/components/screen-layout': { ScreenLayout: 'layout' }, '@/components/ui/button': { Button: 'button' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', secondary: '#e3f5e9', text: '#203d36', muted: '#6b7c76', border: '#dfe7df', danger: '#b84949', dangerBackground: '#fff0ee' } } },
+    '@/lib/account-api': { getAccountProfile: async () => { profileReads++; return { profile: { id: 'self', username: 'Stale' }, email: '' }; } },
+    '@/lib/groups-api': { countGroups: async () => 0 }, '@/lib/operation-lock': { getSharedOperationLock },
+    '@/lib/logout': { logoutFlow: { revision: () => revision } },
+  });
+  try {
+    screen.render(); screen.blur(); revision++;
+    profileLock.release(); await setImmediate();
+    assert.equal(profileReads, 0, 'the queued read must recheck focus and auth revision after waiting');
+    assert.doesNotMatch(JSON.stringify(screen.render()), /Stale/);
+  } finally { profileLock.release(); screen.unmount(); }
+});
+
+it('waits for an in-flight notification write before loading settings and ignores blurred results', async () => {
+  const lock = getSharedOperationLock('account:notification-settings');
+  assert.equal(lock.acquire(), true);
+  let profileReads = 0, preferenceReads = 0, revision = 1;
+  let resolvePreferences!: (value: { member_free: boolean; chat_message: boolean; free_end: boolean }) => void;
+  const screen = createFocusedScreen('app/(tabs)/account/settings.tsx', {
+    'react-native': { ActivityIndicator: 'spinner', Modal: 'modal', StyleSheet: { create: (value: unknown) => value }, Text: 'text', View: 'view' },
+    '@/components/screen-layout': { ScreenLayout: 'layout' }, '@/components/ui/button': { Button: 'button' }, '@/components/ui/switch': { Switch: 'switch' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', surface: '#fff', text: '#203d36', muted: '#6b7c76', danger: '#b84949', dangerBackground: '#fff0ee' } } },
+    '@/lib/account-api': {
+      getAccountProfile: async () => { profileReads++; return { profile: { username: 'Me' }, email: 'me@example.test' }; },
+      getNotificationSettings: () => { preferenceReads++; return new Promise(resolve => { resolvePreferences = resolve; }); },
+      updateNotificationSetting: async () => ({ member_free: true, chat_message: true, free_end: true }),
+    },
+    '@/lib/operation-lock': { getSharedOperationLock },
+    '@/lib/logout': { logoutFlow: { revision: () => revision, signOut: async () => ({}) } },
+  });
+  try {
+    screen.render(); await setImmediate();
+    assert.equal(preferenceReads, 0, 'the initial GET must wait for the pending PATCH lock');
+    lock.release(); await setImmediate(); await setImmediate();
+    assert.equal(preferenceReads, 1);
+    screen.blur(); revision++;
+    resolvePreferences({ member_free: true, chat_message: true, free_end: true });
+    await setImmediate(); await setImmediate();
+    assert.equal(profileReads, 1);
+    assert.doesNotMatch(JSON.stringify(screen.render()), /"value":true/, 'a response from the previous focus/auth generation must not populate switches');
+  } finally { lock.release(); screen.unmount(); }
+});
+
+it('does not navigate after group creation finishes on a blurred screen and releases the shared lock', async () => {
+  let finish!: (value: { group: { id: string; name: string } }) => void;
+  let navigations = 0;
+  const lock = getSharedOperationLock('group:create');
+  const screen = createFocusedScreen('app/(tabs)/groups/create.tsx', {
+    'react-native': { Pressable: 'pressable', StyleSheet: { create: (value: unknown) => value }, Text: 'text', View: 'view' },
+    '@/components/screen-layout': { ScreenLayout: 'layout' }, '@/components/ui/button': { Button: 'button' }, '@/components/ui/text-field': { TextField: 'text-field' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', secondary: '#e3f5e9', text: '#203d36', muted: '#6b7c76', border: '#dfe7df', danger: '#b84949', dangerBackground: '#fff0ee' } } },
+    '@/lib/groups-api': { createGroup: () => new Promise(resolve => { finish = resolve; }) },
+    '@/lib/group-form-validation': { normalizeGroupName: (name: string) => name },
+  }, {}, { useRouter: () => ({ back() {}, push() {}, replace() { navigations++; } }) });
+  try {
+    const tree = flatten(screen.render());
+    const field = tree.find(node => node.type === 'text-field');
+    (field!.props!.onChangeText as (name: string) => void)('demo');
+    const submit = flatten(screen.render()).find(node => node.type === 'button' && typeof node.props?.onPress === 'function');
+    (submit!.props!.onPress as () => void)();
+    assert.equal(lock.isLocked(), true);
+    screen.blur(); finish({ group: { id: 'g1', name: 'demo' } }); await setImmediate(); await setImmediate();
+    assert.equal(navigations, 0);
+    assert.equal(lock.isLocked(), false);
+  } finally { screen.unmount(); }
+});
+
+it('does not navigate after group leave completes on a blurred screen and releases the lock', async () => {
+  let finish!: () => void;
+  let navigations = 0;
+  const lock = getSharedOperationLock('group:leave:group-1');
+  const screen = createFocusedScreen('app/(tabs)/groups/[id]/leave.tsx', {
+    'react-native': { StyleSheet: { create: (value: unknown) => value }, Text: 'text' },
+    '@/components/screen-layout': { ScreenLayout: 'layout' }, '@/components/ui/button': { Button: 'button' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', text: '#203d36', muted: '#6b7c76', danger: '#b84949', dangerBackground: '#fff0ee' } } },
+    '@/lib/groups-api': { leaveGroup: () => new Promise<void>(resolve => { finish = resolve; }) },
+  }, {}, { useRouter: () => ({ back() {}, push() {}, replace() { navigations++; } }) });
+  try {
+    const button = flatten(screen.render()).find(node => node.type === 'button' && typeof node.props?.onPress === 'function');
+    (button!.props!.onPress as () => void)();
+    assert.equal(lock.isLocked(), true);
+    screen.blur(); finish(); await setImmediate(); await setImmediate();
+    assert.equal(navigations, 0);
+    assert.equal(lock.isLocked(), false);
+  } finally { screen.unmount(); }
+});
+
 it('shows an expired group member as not free while keeping unlimited availability on', async () => {
   let now = Date.parse('2026-12-08T00:00:00Z');
   const callbacks: (() => void)[] = [];
+  const delays: number[] = [];
   const cleared: number[] = [];
   const FakeDate = class extends Date { static now() { return now; } };
   const screen = createFocusedScreen('app/(tabs)/groups/[id].tsx', {
@@ -113,12 +233,13 @@ it('shows an expired group member as not free while keeping unlimited availabili
       ], evaluated_at: new Date(now).toISOString() }),
     },
     '@/lib/home-state': { isEffectivelyFree: (isFree: boolean | null, until: string | null, clock: number) => Boolean(isFree && (until === null || Date.parse(until) > clock)) },
-  }, { Date: FakeDate, setTimeout(callback: () => void) { callbacks.push(callback); return callbacks.length - 1; }, clearTimeout(id: number) { cleared.push(id); } });
+  }, { Date: FakeDate, setTimeout(callback: () => void, delay: number) { callbacks.push(callback); delays.push(delay); return callbacks.length - 1; }, clearTimeout(id: number) { cleared.push(id); } });
   try {
     screen.render(); await setImmediate();
     const before = JSON.stringify(screen.render());
     assert.match(before, /いま暇/);
     assert.equal(callbacks.length, 1, 'a focused screen with a timed member should schedule a local clock');
+    assert.equal(delays[0], 10_000);
     now += 10_001; callbacks[0]();
     const after = JSON.stringify(screen.render());
     assert.match(after, /いまは暇じゃない/);
@@ -174,6 +295,7 @@ it('recomputes retained group member expiry when returning after the old timer w
 it('keeps account availability on until its finite deadline, then updates locally and clears the timer on blur', async () => {
   let now = Date.parse('2026-12-08T00:00:00Z');
   const callbacks: (() => void)[] = [];
+  const delays: number[] = [];
   const cleared: number[] = [];
   const FakeDate = class extends Date { static now() { return now; } };
   const screen = createFocusedScreen('app/(tabs)/account.tsx', {
@@ -184,11 +306,12 @@ it('keeps account availability on until its finite deadline, then updates locall
     '@/lib/account-api': { getAccountProfile: async () => ({ profile: { id: 'self', username: 'Me', is_free: true, free_until: new Date(now + 10_000).toISOString() }, email: 'me@example.test' }) },
     '@/lib/groups-api': { countGroups: async () => 0 },
     '@/lib/home-state': { isEffectivelyFree: (isFree: boolean | null, until: string | null, clock: number) => Boolean(isFree && (until === null || Date.parse(until) > clock)) },
-  }, { Date: FakeDate, setTimeout(callback: () => void) { callbacks.push(callback); return callbacks.length - 1; }, clearTimeout(id: number) { cleared.push(id); } });
+  }, { Date: FakeDate, setTimeout(callback: () => void, delay: number) { callbacks.push(callback); delays.push(delay); return callbacks.length - 1; }, clearTimeout(id: number) { cleared.push(id); } });
   try {
     screen.render(); await setImmediate();
     assert.match(JSON.stringify(screen.render()), /暇ON/);
     assert.equal(callbacks.length, 1);
+    assert.equal(delays[0], 10_000);
     now += 10_001; callbacks[0]();
     assert.match(JSON.stringify(screen.render()), /暇OFF/);
   } finally { screen.unmount(); }
@@ -314,6 +437,9 @@ it('preserves chat retry identity and a new draft across send completion races',
     changeDraft('same body'); submit(); await settle();
     assert.equal(attempts.length, 1);
     attempts[0].reject(new Error('offline')); await settle();
+    screen.blur(); screen.refocus(); await settle();
+    const returnedDraft = flatten(screen.render()).find(node => node.type === 'input');
+    assert.equal(returnedDraft?.props?.value, 'same body', 'blur/refocus of the same room must preserve the retryable draft');
     submit(); await settle();
     assert.equal(attempts[1].id, attempts[0].id, 'retrying the unchanged draft must retain its id');
     attempts[1].reject(new Error('offline')); await settle();
@@ -334,6 +460,19 @@ it('preserves chat retry identity and a new draft across send completion races',
     submit(); await settle();
     assert.notEqual(attempts[5].id, attempts[4].id);
     attempts[5].resolve(); await settle();
+
+    changeDraft('same in-flight body'); submit(); await settle();
+    changeDraft(''); changeDraft('same in-flight body');
+    assert.notEqual(attempts[6].id, attempts[4].id);
+    attempts[6].resolve(); await settle();
+    const retypedDraft = flatten(screen.render()).find(node => node.type === 'input');
+    assert.equal(retypedDraft?.props?.value, 'same in-flight body', 'an older success must not clear a newly composed identical body');
+    submit(); await settle();
+    assert.notEqual(attempts[7].id, attempts[6].id, 'the newly composed identical body must receive a fresh id');
+    attempts[7].reject(new Error('offline')); await settle();
+    submit(); await settle();
+    assert.equal(attempts[8].id, attempts[7].id, 'retrying that same new composition must retain its id');
+    attempts[8].resolve(); await settle();
   } finally { screen.unmount(); }
 });
 

@@ -34,6 +34,9 @@ export default function GroupChatScreen() {
   const messagesRef = useRef<ChatMessage[]>([]);
   const requestState = useRef(createChatRequestState(createClientMessageId));
   const sendingGeneration = useRef<number | null>(null);
+  const draftRevision = useRef(0);
+  const previousRoomId = useRef<string | undefined>(undefined);
+  const draftIdentity = useRef<{ roomId: string; userId: string } | null>(null);
   const scroll = useRef<ScrollView>(null);
   const nearBottom = useRef(true);
   const initialScrollPending = useRef(true);
@@ -75,6 +78,13 @@ export default function GroupChatScreen() {
       }, ({ history, members, group, userId }, isCurrent) => {
         if (!active() || !isCurrent()) return;
         setUserId(userId);
+        const identity = draftIdentity.current;
+        if (identity && (identity.roomId !== roomId || identity.userId !== userId)) {
+          draftRevision.current += 1;
+          requestState.current.beginMessageComposition();
+          setDraft('');
+        }
+        draftIdentity.current = { roomId, userId };
         initialScrollPending.current = true;
         messagesRef.current = mergeMessageStates([], history.messages);
         setMessages(messagesRef.current);
@@ -92,13 +102,19 @@ export default function GroupChatScreen() {
   useFocusEffect(useCallback(() => {
     const generation = requestState.current.beginGeneration();
     const active = () => requestState.current.isCurrent(generation);
+    if (previousRoomId.current !== undefined && previousRoomId.current !== roomId) {
+      draftRevision.current += 1;
+      requestState.current.beginMessageComposition();
+      setDraft('');
+      draftIdentity.current = null;
+    }
+    previousRoomId.current = roomId;
     sendingGeneration.current = null;
     setTitle('グループチャット');
     setMemberCount(0);
     setUserId(null);
     messagesRef.current = [];
     setMessages([]);
-    setDraft('');
     setSelectedMessage(null);
     setError(null);
     setSending(false);
@@ -113,13 +129,14 @@ export default function GroupChatScreen() {
       if (sendingGeneration.current === generation) sendingGeneration.current = null;
       clearInterval(timer);
     };
-  }, [load, syncEvents]));
+  }, [load, roomId, syncEvents]));
 
   async function submit() {
     const body = draft.trim();
     if (!roomId || !userId || !body || sendingGeneration.current !== null || Array.from(body).length > 500) return;
     const generation = requestState.current.currentGeneration();
     const active = () => requestState.current.isCurrent(generation);
+    const submittedDraftRevision = draftRevision.current;
     const clientMessageId = requestState.current.messageId(roomId, userId, body);
     sendingGeneration.current = generation;
     setSending(true); setError(null);
@@ -127,7 +144,7 @@ export default function GroupChatScreen() {
       await sendChatMessage(roomId, body, clientMessageId);
       requestState.current.clearMessageId(roomId, userId, body, clientMessageId);
       if (!active()) return;
-      setDraft(current => current === draft ? '' : current);
+      if (draftRevision.current === submittedDraftRevision) setDraft('');
       await syncEvents(generation);
       if (active()) setTimeout(() => { if (active()) scroll.current?.scrollToEnd({ animated: true }); }, 0);
     } catch (reason) { if (active()) setError(reason instanceof Error ? reason.message : 'メッセージを送信できませんでした。'); }
@@ -199,7 +216,7 @@ export default function GroupChatScreen() {
           <TextInput
             accessibilityLabel="メッセージ"
             value={draft}
-            onChangeText={value => { if (!draft.trim() && value.trim()) requestState.current.beginMessageComposition(); setDraft(value); }}
+            onChangeText={value => { if (value !== draft) { draftRevision.current += 1; requestState.current.beginMessageComposition(); } setDraft(value); }}
             placeholder="メッセージを入力"
             placeholderTextColor={DesignTokens.colors.muted}
             multiline
