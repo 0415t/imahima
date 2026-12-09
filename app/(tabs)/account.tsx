@@ -9,6 +9,7 @@ import { getAccountProfile, type AccountProfile } from '@/lib/account-api';
 import { countGroups } from '@/lib/groups-api';
 import { isEffectivelyFree } from '@/lib/home-state';
 import { subscribeAvailabilityChanged } from '@/lib/availability-events';
+import { logoutFlow } from '@/lib/logout';
 
 export default function AccountTab() {
   const router = useRouter();
@@ -47,19 +48,22 @@ export default function AccountTab() {
 
   const loadGroupCount = useCallback(async (active: () => boolean) => {
     const requestId = ++groupsGeneration.current;
-    const current = () => active() && groupsGeneration.current === requestId;
+    const authRevision = logoutFlow.revision();
+    const requestCurrent = () => active() && groupsGeneration.current === requestId;
+    const current = () => requestCurrent() && logoutFlow.revision() === authRevision;
     try {
       const count = await countGroups();
       if (current()) { setGroupCount(count); setGroupCountError(null); }
     } catch (reason) {
       if (current()) { setGroupCount(null); setGroupCountError(reason instanceof Error ? reason.message : 'グループ数を取得できませんでした。'); }
-    } finally { if (current()) setGroupCountLoading(false); }
+    } finally { if (requestCurrent()) setGroupCountLoading(false); }
   }, []);
 
   useFocusEffect(useCallback(() => {
     let mounted = true; focused.current = true;
     setLoading(true);
     setGroupCountLoading(true);
+    setGroupCount(null); setGroupCountError(null);
     void loadProfile(() => mounted);
     void loadGroupCount(() => mounted);
     const unsubscribeAvailability = subscribeAvailabilityChanged(() => { void loadProfile(() => mounted); });
@@ -76,7 +80,7 @@ export default function AccountTab() {
         <Button title="プロフィールを編集" variant="outline" onPress={() => router.push('/account/profile' as Href)} />
       </View>
       <View style={styles.summary}>
-        <Pressable accessibilityRole="button" accessibilityLabel="グループ数を再読み込み" disabled={groupCountLoading} onPress={() => { setGroupCountLoading(true); void loadGroupCount(() => focused.current); }} style={styles.summaryCell}><Text style={styles.number}>{groupCountLoading ? "…" : groupCount ?? "—"}</Text><Text style={styles.caption}>参加グループ</Text>{groupCountError ? <Text style={styles.error}>{groupCountError}</Text> : null}</Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="グループ数を再読み込み" disabled={groupCountLoading} onPress={() => { setGroupCountLoading(true); setGroupCount(null); setGroupCountError(null); void loadGroupCount(() => focused.current); }} style={styles.summaryCell}><Text style={styles.number}>{groupCountLoading ? "…" : groupCount ?? "—"}</Text><Text style={styles.caption}>参加グループ</Text>{groupCountError ? <Text style={styles.error}>{groupCountError}</Text> : null}</Pressable>
         <View style={styles.summaryCell}><Text style={styles.availability}>{isEffectivelyFree(profile.is_free, profile.free_until, now) ? '暇ON' : '暇OFF'}</Text><Text style={styles.caption}>現在のあなた</Text></View>
       </View>
       <Pressable accessibilityRole="button" style={styles.settingsCard} onPress={() => router.push('/account/settings' as Href)}>

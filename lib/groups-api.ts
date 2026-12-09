@@ -38,13 +38,18 @@ export async function listGroups() {
 }
 
 export async function countGroups() {
+  const requestRevision = logoutFlow.revision();
+  const pageSize = 100;
   let count = 0;
   let offset = 0;
   while (true) {
-    const result = await groupRequest<{ groups: GroupSummary[]; next_offset: number | null }>(`/groups?limit=100&offset=${offset}`);
+    const result = await groupRequest<{ groups: GroupSummary[]; next_offset: number | null }>(`/groups?limit=${pageSize}&offset=${offset}`);
+    if (requestRevision !== logoutFlow.revision() || !Array.isArray(result.groups)) {
+      throw new Error('Group count could not be verified');
+    }
     count += result.groups.length;
     if (result.next_offset === null) return count;
-    if (!Number.isSafeInteger(result.next_offset) || result.next_offset <= offset || result.next_offset > 100_000) {
+    if (result.groups.length === 0 || result.next_offset !== offset + pageSize || result.next_offset > 100_000) {
       throw new Error('Group count could not be verified');
     }
     offset = result.next_offset;

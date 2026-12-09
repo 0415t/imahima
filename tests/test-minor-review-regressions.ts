@@ -44,6 +44,7 @@ function createFocusedScreen(path: string, modules: Record<string, unknown>, glo
     ...modules,
     '@/lib/availability-events': { subscribeAvailabilityChanged: () => () => {}, ...(modules['@/lib/availability-events'] as object | undefined) },
     '@/lib/operation-lock': { getSharedOperationLock, ...(modules['@/lib/operation-lock'] as object | undefined) },
+    '@/lib/logout': { logoutFlow: { revision: () => 0 }, ...(modules['@/lib/logout'] as object | undefined) },
     react,
     'expo-router': { useRouter: () => ({ back() {}, push() {}, replace() {} }), useLocalSearchParams: () => ({ id: 'group-1' }), useFocusEffect(effect: () => (() => void) | undefined) {
       if (focused !== effect) { cleanup?.(); focused = effect; cleanup = effect(); }
@@ -230,6 +231,112 @@ it('does not expose a previous group invite code immediately after the route id 
   } finally { screen.unmount(); }
 });
 
+it('ignores a previous group invite request that completes after the new group request', async () => {
+  let routeId = 'group-1';
+  let resolveFirst!: (value: { invite_code: string }) => void;
+  let resolveSecond!: (value: { invite_code: string }) => void;
+  const screen = createFocusedScreen('app/(tabs)/groups/[id]/invite.tsx', {
+    'react-native': { ActivityIndicator: 'spinner', Platform: { OS: 'web' }, Share: { share: async () => ({}) }, StyleSheet: { create: (value: unknown) => value }, Text: 'text', View: 'view' },
+    '@/components/screen-layout': { ScreenLayout: 'layout' }, '@/components/ui/button': { Button: 'button' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', secondary: '#e3f5e9', text: '#203d36', muted: '#6b7c76', border: '#dfe7df', danger: '#b84949', dangerBackground: '#fff0ee' } } },
+    '@/lib/groups-api': { getInviteCode: (id: string) => id === 'group-1' ? new Promise(resolve => { resolveFirst = resolve; }) : new Promise(resolve => { resolveSecond = resolve; }) },
+    '@/lib/invite-sharing': { shareInviteMessage: async () => 'shared' },
+  }, {}, { useLocalSearchParams: () => ({ id: routeId }) });
+  try {
+    screen.render();
+    routeId = 'group-2'; screen.render();
+    resolveSecond({ invite_code: 'NEW456' }); await setImmediate();
+    assert.match(JSON.stringify(screen.render()), /NEW456/);
+    resolveFirst({ invite_code: 'OLD123' }); await setImmediate();
+    const tree = JSON.stringify(screen.render());
+    assert.match(tree, /NEW456/);
+    assert.doesNotMatch(tree, /OLD123/);
+  } finally { screen.unmount(); }
+});
+
+it('keeps a share result scoped to its original group when navigation changes during sharing', async () => {
+  let routeId = 'group-1';
+  let finishShare!: (result: 'copied') => void;
+  const screen = createFocusedScreen('app/(tabs)/groups/[id]/invite.tsx', {
+    'react-native': { ActivityIndicator: 'spinner', Platform: { OS: 'web' }, Share: { share: async () => ({}) }, StyleSheet: { create: (value: unknown) => value }, Text: 'text', View: 'view' },
+    '@/components/screen-layout': { ScreenLayout: 'layout' }, '@/components/ui/button': { Button: 'button' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', secondary: '#e3f5e9', text: '#203d36', muted: '#6b7c76', border: '#dfe7df', danger: '#b84949', dangerBackground: '#fff0ee' } } },
+    '@/lib/groups-api': { getInviteCode: async (id: string) => ({ invite_code: id === 'group-1' ? 'OLD123' : 'NEW456' }) },
+    '@/lib/invite-sharing': { shareInviteMessage: () => new Promise(resolve => { finishShare = resolve; }) },
+  }, {}, { useLocalSearchParams: () => ({ id: routeId }) });
+  try {
+    screen.render(); await setImmediate();
+    const share = flatten(screen.render()).find(node => node.type === 'button' && typeof node.props?.onPress === 'function' && node.props?.disabled !== true);
+    assert.ok(share);
+    (share.props?.onPress as () => void)();
+    routeId = 'group-2'; screen.render(); await setImmediate();
+    finishShare('copied'); await setImmediate();
+    const tree = JSON.stringify(screen.render());
+    assert.match(tree, /NEW456/);
+    assert.doesNotMatch(tree, /OLD123/);
+    assert.equal(flatten(screen.render()).filter(node => node.props?.accessibilityRole === 'alert').length, 0);
+  } finally { screen.unmount(); }
+});
+
+it('preserves chat retry identity and a new draft across send completion races', async () => {
+  const attempts: { body: string; id: string; resolve(): void; reject(reason: Error): void }[] = [];
+  const screen = createFocusedScreen('app/(tabs)/groups/[id]/chat.tsx', {
+    'react-native': { ActivityIndicator: 'spinner', KeyboardAvoidingView: 'keyboard', Modal: 'modal', Platform: { OS: 'web' }, Pressable: 'pressable', ScrollView: 'scroll', StyleSheet: { create: (value: unknown) => value }, Text: 'text', TextInput: 'input', useWindowDimensions: () => ({ width: 400 }), View: 'view' },
+    'react-native-safe-area-context': { SafeAreaView: 'safe-area' }, '@/components/ui/button': { Button: 'button' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', secondary: '#e3f5e9', text: '#203d36', muted: '#6b7c76', border: '#dfe7df', surface: '#fff', danger: '#b84949', dangerBackground: '#fff0ee' } } },
+    '@/lib/chat-api': {
+      createClientMessageId: (() => { let value = 0; return () => `test-${++value}`; })(),
+      getChatHistory: async () => ({ sync_event_seq: '0', messages: [] }),
+      getChatUpdates: async () => ({ next_after_event_seq: '0', has_more: false, messages: [] }),
+      sendChatMessage: (_roomId: string, body: string, id: string) => new Promise<void>((resolve, reject) => { attempts.push({ body, id, resolve, reject }); }),
+      deleteChatMessage: async () => ({ message: null }),
+    },
+    '@/lib/chat-state': { formatMessageTime: () => '12:00', mergeMessageStates: (current: ChatMessage[], updates: ChatMessage[]) => [...current, ...updates] },
+    '@/lib/chat-request-state': { createChatRequestState },
+    '@/lib/groups-api': { getGroup: async () => ({ id: 'group-1', name: 'Group', is_creator: false }), getGroupMembers: async () => ({ members: [] }) },
+    '@/lib/logout': { logoutFlow: { canUseSession: async () => true } },
+    '@/lib/supabase': { supabase: { auth: { getSession: async () => ({ data: { session: { user: { id: 'self' } } }, error: null }) } } },
+  }, { setInterval() { return 1; }, clearInterval() {}, setTimeout() { return 1; }, clearTimeout() {} });
+  const settle = async () => { for (let i = 0; i < 5; i++) await setImmediate(); };
+  const changeDraft = (value: string) => {
+    const input = flatten(screen.render()).find(node => node.type === 'input');
+    assert.ok(input?.props?.onChangeText);
+    (input.props.onChangeText as (next: string) => void)(value);
+  };
+  const submit = () => {
+    const button = flatten(screen.render()).find(node => node.type === 'button' && typeof node.props?.onPress === 'function');
+    assert.ok(button?.props?.onPress);
+    (button.props.onPress as () => void)();
+  };
+  try {
+    screen.render(); await settle();
+
+    changeDraft('same body'); submit(); await settle();
+    assert.equal(attempts.length, 1);
+    attempts[0].reject(new Error('offline')); await settle();
+    submit(); await settle();
+    assert.equal(attempts[1].id, attempts[0].id, 'retrying the unchanged draft must retain its id');
+    attempts[1].reject(new Error('offline')); await settle();
+
+    changeDraft('edited body'); submit(); await settle();
+    assert.notEqual(attempts[2].id, attempts[1].id, 'an edited body must receive a new id');
+    attempts[2].reject(new Error('offline')); await settle();
+
+    changeDraft(''); changeDraft('edited body'); submit(); await settle();
+    assert.notEqual(attempts[3].id, attempts[2].id, 'clearing and composing the same text again must receive a new id');
+    attempts[3].resolve(); await settle();
+
+    changeDraft('pending body'); submit(); await settle();
+    changeDraft('new draft while sending');
+    attempts[4].resolve(); await settle();
+    const inputAfterOldSend = flatten(screen.render()).find(node => node.type === 'input');
+    assert.equal(inputAfterOldSend?.props?.value, 'new draft while sending', 'an older completion must not clear a newer draft');
+    submit(); await settle();
+    assert.notEqual(attempts[5].id, attempts[4].id);
+    attempts[5].resolve(); await settle();
+  } finally { screen.unmount(); }
+});
+
 it('waits for the shared group rename lock before loading group details', async () => {
   const lock = getSharedOperationLock('group-rename:group-1');
   assert.equal(lock.acquire(), true);
@@ -265,6 +372,29 @@ it('keeps account actions available when the separate group count request fails'
     assert.ok(nodes.some(node => node.type === 'button' && String(node.props?.title).includes('プロフィール')));
     assert.ok(nodes.some(node => node.type === 'pressable' && JSON.stringify(node.children).includes('設定')));
     assert.ok(nodes.some(node => node.type === 'text' && JSON.stringify(node.children).includes('取得できませんでした')));
+  } finally { screen.unmount(); }
+});
+
+it('does not publish a group count after the authentication revision changes before UI commit', async () => {
+  let revision = 1;
+  let finishCount!: (value: number) => void;
+  const screen = createFocusedScreen('app/(tabs)/account.tsx', {
+    'react-native': { ActivityIndicator: 'spinner', Pressable: 'pressable', StyleSheet: { create: (value: unknown) => value }, Text: 'text', View: 'view' },
+    'expo-router': { useRouter: () => ({ push() {} }) },
+    '@/components/screen-layout': { ScreenLayout: 'layout' }, '@/components/ui/button': { Button: 'button' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', secondary: '#e3f5e9', text: '#203d36', muted: '#6b7c76', border: '#dfe7df', danger: '#b84949', dangerBackground: '#fff0ee' } } },
+    '@/lib/account-api': { getAccountProfile: async () => ({ profile: { id: 'self', username: 'Me', is_free: false, free_until: null }, email: 'me@example.test' }) },
+    '@/lib/groups-api': { countGroups: () => new Promise(resolve => { finishCount = resolve; }) },
+    '@/lib/home-state': { isEffectivelyFree: () => false },
+    '@/lib/logout': { logoutFlow: { revision: () => revision } },
+  });
+  try {
+    screen.render(); await setImmediate();
+    finishCount(999);
+    revision++;
+    await setImmediate();
+    const tree = JSON.stringify(screen.render());
+    assert.doesNotMatch(tree, /999/, 'a count from the prior auth revision must never appear');
   } finally { screen.unmount(); }
 });
 
