@@ -26,6 +26,45 @@ test('EAS profiles explicitly choose separate environments and app targets', () 
     assert.equal(eas.build[target].env.IMAHIMA_APP_ENV, target);
   }
 });
+test('production APK profile inherits production configuration and maps to production validation', () => {
+  const apk = eas.build['production-apk'];
+  assert.equal(apk.extends, 'production');
+  assert.equal(apk.distribution, 'internal');
+  assert.equal(apk.android.buildType, 'apk');
+  const config = resolve({ ...fixture('production'), EAS_BUILD_PROFILE: 'production-apk' });
+  assert.equal(config.extra.mobileEnvironment, 'production');
+  assert.equal(config.android.package, 'com.imahima.app');
+  const lan = config.plugins.find(item => Array.isArray(item) && item[0] === './plugins/with-development-lan.cjs');
+  assert.equal(lan[1].enabled, false);
+});
+test('EAS profile and app target matrix rejects every mismatched pair', () => {
+  const validPairs = new Set([
+    'development:development',
+    'preview:preview',
+    'production:production',
+    'production-apk:production',
+  ]);
+  for (const profile of ['development', 'preview', 'production', 'production-apk']) {
+    for (const target of ['development', 'preview', 'production']) {
+      const env = { ...fixture(target), EAS_BUILD_PROFILE: profile };
+      const pair = `${profile}:${target}`;
+      if (validPairs.has(pair)) assert.doesNotThrow(() => resolve(env), pair);
+      else assert.throws(() => resolve(env), /profile/i, pair);
+    }
+  }
+});
+test('production-apk applies the production API transport restriction', () => {
+  assert.throws(() => resolve({
+    ...fixture('production'),
+    EAS_BUILD_PROFILE: 'production-apk',
+    EXPO_PUBLIC_API_URL: 'http://192.168.42.10:3000',
+  }), /EXPO_PUBLIC_API_URL/);
+  assert.throws(() => resolve({
+    ...fixture('production'),
+    EAS_BUILD_PROFILE: 'production-apk',
+    EXPO_PUBLIC_API_URL: 'https://other.example.com',
+  }), /EXPO_PUBLIC_API_URL/);
+});
 test('unmarked Web configuration preserves identity, plugins and Firebase override', () => {
   const result = resolve({ GOOGLE_SERVICES_JSON: './offline-firebase.json' });
   assert.equal(result.android.googleServicesFile, './offline-firebase.json');

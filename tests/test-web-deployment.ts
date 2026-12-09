@@ -201,6 +201,7 @@ describe('server environment validation', () => {
     assert.equal(validateServerEnv({ ...valid, NODE_ENV: 'production', SUPABASE_URL: 'http://insecure.test' }).errors.length, 1);
     const warned = validateServerEnv({ ...valid, NODE_ENV: 'production', CHAT_MESSAGE_NOTIFICATIONS_ENABLED: 'true' });
     assert.ok(warned.warnings.some((message) => message.includes('CHAT_MESSAGE_NOTIFICATIONS_ENABLED')));
+    assert.ok(warned.warnings.some((message) => message.includes('PUSH_PRODUCTION_ENABLED') && message.includes('PUSH_EMERGENCY_STOP')));
   });
 });
 
