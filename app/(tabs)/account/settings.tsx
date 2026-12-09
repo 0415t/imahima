@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, Modal, StyleSheet, Text, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 
 import { ScreenLayout } from '@/components/screen-layout';
 import { Button } from '@/components/ui/button';
@@ -27,38 +27,55 @@ export default function AccountSettingsScreen() {
   const [showLogout, setShowLogout] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
+  const focused = useRef(false);
+  const focusGeneration = useRef(0);
 
-  useEffect(() => {
-    const unsubscribe = notificationSettingsLock.subscribe(() => setSaving(notificationSettingsLock.isLocked()));
-    return () => { unsubscribe(); };
-  }, []);
-
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
+    const generation = ++focusGeneration.current + reload;
+    focusGeneration.current = generation;
     let active = true;
-    void Promise.all([getAccountProfile(), getNotificationSettings()])
-      .then(([account, preferences]) => { if (active) { setEmail(account.email); setSettings(preferences); } })
-      .catch(reason => { if (active) setError(reason instanceof Error ? reason.message : '設定を読み込めませんでした。'); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [reload]);
+    focused.current = true;
+    const authRevision = logoutFlow.revision();
+    const current = () => active && focused.current && focusGeneration.current === generation && logoutFlow.revision() === authRevision;
+    const unsubscribe = notificationSettingsLock.subscribe(() => setSaving(notificationSettingsLock.isLocked()));
+    setSaving(notificationSettingsLock.isLocked());
+    setLoading(true); setError(null);
+    void (async () => {
+      try {
+        await notificationSettingsLock.waitUntilReleased();
+        if (!current()) return;
+        const [account, preferences] = await Promise.all([getAccountProfile(), getNotificationSettings()]);
+        if (current()) { setEmail(account.email); setSettings(preferences); }
+      } catch (reason) {
+        if (current()) setError(reason instanceof Error ? reason.message : '設定を読み込めませんでした。');
+      } finally { if (current()) setLoading(false); }
+    })();
+    return () => { active = false; focused.current = false; focusGeneration.current += 1; unsubscribe(); };
+  }, [reload]));
 
   async function toggle(key: keyof NotificationSettings) {
     if (!settings || !notificationSettingsLock.acquire()) return;
+    const generation = focusGeneration.current;
+    const authRevision = logoutFlow.revision();
+    const current = () => focused.current && focusGeneration.current === generation && logoutFlow.revision() === authRevision;
     setSaving(true); setError(null);
-    try { setSettings(await updateNotificationSetting(key, !settings[key])); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : '通知設定を更新できませんでした。'); }
-    finally { notificationSettingsLock.release(); setSaving(notificationSettingsLock.isLocked()); }
+    try { const updated = await updateNotificationSetting(key, !settings[key]); if (current()) setSettings(updated); }
+    catch (reason) { if (current()) setError(reason instanceof Error ? reason.message : '通知設定を更新できませんでした。'); }
+    finally { notificationSettingsLock.release(); if (current()) setSaving(notificationSettingsLock.isLocked()); }
   }
 
   async function signOut() {
     if (!notificationSettingsLock.acquire()) return;
+    const generation = focusGeneration.current;
+    const authRevision = logoutFlow.revision();
+    const current = () => focused.current && focusGeneration.current === generation && logoutFlow.revision() === authRevision;
     setSaving(true); setError(null);
     try {
       const result = await logoutFlow.signOut();
       if (result.error) setError('ログアウトを完了できませんでした。再試行してください。');
       else setShowLogout(false);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'ログアウトを完了できませんでした。再試行してください。'); }
-    finally { notificationSettingsLock.release(); setSaving(notificationSettingsLock.isLocked()); }
+    } catch (reason) { if (current()) setError(reason instanceof Error ? reason.message : 'ログアウトを完了できませんでした。再試行してください。'); }
+    finally { notificationSettingsLock.release(); if (current()) setSaving(notificationSettingsLock.isLocked()); }
   }
 
   return <>

@@ -6,7 +6,7 @@ export type GroupSummary = { id: string; name: string; member_count: number; fre
 export type GroupMember = { id: string; username: string; is_free: boolean; free_until: string | null };
 export type GroupDetails = { id: string; name: string; is_creator: boolean };
 
-async function groupRequest<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+async function groupRequest<T>(path: string, method = 'GET', body?: unknown, acceptAlreadyAbsentMember = false): Promise<T> {
   if (!supabase) throw new Error('接続設定がありません。');
   const revision = logoutFlow.revision();
   const { data, error } = await supabase.auth.getSession();
@@ -22,6 +22,10 @@ async function groupRequest<T>(path: string, method = 'GET', body?: unknown): Pr
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   if (!response.ok) {
+    if (acceptAlreadyAbsentMember && method === 'DELETE' && response.status === 404) {
+      const payload = await response.json().catch(() => null) as { error?: unknown } | null;
+      if (payload?.error === 'Group not found') return undefined as T;
+    }
     if (response.status === 403) throw new Error('この操作を行う権限がありません。');
     if (response.status === 404) throw new Error('グループが見つかりません。');
     if (response.status === 429) throw new Error('操作が多すぎます。少し待ってからお試しください。');
@@ -62,4 +66,4 @@ export function getInviteCode(id: string) { return groupRequest<{ invite_code: s
 export function createGroup(name: string) { return groupRequest<{ group: { id: string; name: string }; invite_code: string }>('/groups', 'POST', { name }); }
 export function joinGroup(inviteCode: string) { return groupRequest<{ group: { id: string; name: string } }>('/groups/join', 'POST', { invite_code: inviteCode }); }
 export function renameGroup(id: string, name: string) { return groupRequest<{ group: { id: string; name: string } }>(`/groups/${encodeURIComponent(id)}`, 'PATCH', { name }); }
-export function leaveGroup(id: string) { return groupRequest<void>(`/groups/${encodeURIComponent(id)}/members/me`, 'DELETE'); }
+export function leaveGroup(id: string) { return groupRequest<void>(`/groups/${encodeURIComponent(id)}/members/me`, 'DELETE', undefined, true); }

@@ -1,4 +1,5 @@
 import { Image } from 'expo-image';
+import { Link, type Href } from 'expo-router';
 import type { BottomTabBarProps } from 'expo-router/build/react-navigation/bottom-tabs';
 import { useEffect, useState } from 'react';
 import { Keyboard, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -62,7 +63,7 @@ export function BottomNavigation({ state, descriptors, navigation }: BottomTabBa
   if (!currentRoute || hiddenRoutes.has(currentRoute.name) || explicitlyHidden || (hideOnKeyboard && Keyboard.isVisible())) return null;
 
   return (
-    <View style={[styles.container, { height: DesignTokens.sizes.navigationHeight + insets.bottom, paddingBottom: 12 + insets.bottom }]}>
+    <View role={Platform.OS === 'web' ? 'navigation' : undefined} accessibilityLabel="Primary navigation" style={[styles.container, { height: DesignTokens.sizes.navigationHeight + insets.bottom, paddingBottom: 12 + insets.bottom }]}>
       <View style={styles.items}>
         {state.routes.map((route, index) => {
           const iconKey = iconKeyForRoute(route.name);
@@ -78,11 +79,11 @@ export function BottomNavigation({ state, descriptors, navigation }: BottomTabBa
             if (!focused && !event.defaultPrevented) navigation.navigate(route.name, route.params);
           };
 
-          return (
+          const item = (
             <Pressable
               key={route.key}
               accessibilityLabel={accessibilityLabel}
-              accessibilityRole="tab"
+              accessibilityRole={Platform.OS === 'web' ? 'link' : 'tab'}
               accessibilityState={{ selected: focused }}
               onLongPress={() => navigation.emit({ type: 'tabLongPress', target: route.key })}
               onPress={onPress}
@@ -96,6 +97,10 @@ export function BottomNavigation({ state, descriptors, navigation }: BottomTabBa
               <Text style={[styles.label, focused ? styles.selectedLabel : undefined]}>{label}</Text>
             </Pressable>
           );
+          const href = route.name === 'groups/index' ? '/groups' : `/${route.name}`;
+          return Platform.OS === 'web'
+            ? <Link key={route.key} href={href as Href} asChild aria-current={focused ? 'page' : undefined}>{item}</Link>
+            : item;
         })}
       </View>
     </View>

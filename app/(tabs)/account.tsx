@@ -10,6 +10,9 @@ import { countGroups } from '@/lib/groups-api';
 import { isEffectivelyFree } from '@/lib/home-state';
 import { subscribeAvailabilityChanged } from '@/lib/availability-events';
 import { logoutFlow } from '@/lib/logout';
+import { getSharedOperationLock } from '@/lib/operation-lock';
+
+const profileEditLock = getSharedOperationLock('account:profile-edit');
 
 export default function AccountTab() {
   const router = useRouter();
@@ -28,8 +31,11 @@ export default function AccountTab() {
 
   const loadProfile = useCallback(async (active: () => boolean) => {
     const requestId = ++profileGeneration.current;
-    const current = () => active() && profileGeneration.current === requestId;
+    const authRevision = logoutFlow.revision();
+    const current = () => active() && focused.current && profileGeneration.current === requestId && logoutFlow.revision() === authRevision;
     try {
+      await profileEditLock.waitUntilReleased();
+      if (!current()) return;
       const account = await getAccountProfile();
       if (current()) {
         if (availabilityTimer.current) clearTimeout(availabilityTimer.current);

@@ -80,3 +80,18 @@ it('does not combine pages across an authentication revision change', async () =
 
   await assert.rejects(api.countGroups(), /login|session|verified/i);
 });
+
+function createLeaveApi(status: number, payload: unknown) {
+  return loadSource<{ leaveGroup(id: string): Promise<void> }>('lib/groups-api.ts', {
+    '@/lib/api-url': { apiBaseUrl: () => 'http://localhost:3000/api' },
+    '@/lib/logout': { logoutFlow: { revision: () => 1, canUseSession: async () => true } },
+    '@/lib/supabase': { supabase: { auth: { getSession: async () => ({ data: { session: { access_token: 'test' } }, error: null }) } } },
+  }, { fetch: async () => ({ ok: status >= 200 && status < 300, status, json: async () => payload }) }).leaveGroup;
+}
+
+it('treats only the leave endpoint’s exact already-absent 404 response as completed', async () => {
+  await assert.doesNotReject(createLeaveApi(404, { error: 'Group not found' })('group-1'));
+  await assert.rejects(createLeaveApi(404, { error: 'Profile not found' })('group-1'));
+  await assert.rejects(createLeaveApi(401, { error: 'Group not found' })('group-1'));
+  await assert.rejects(createLeaveApi(503, { error: 'Group not found' })('group-1'));
+});

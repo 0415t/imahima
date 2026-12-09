@@ -64,19 +64,24 @@ it('returns from account settings to the account page using the shared outline b
   const react = {
     Fragment: 'fragment',
     createElement: (type: unknown, props: unknown, ...children: unknown[]) => ({ type, props, children }),
+    useCallback: (callback: (...args: never[]) => unknown) => callback,
     useEffect() {},
+    useRef: (initial: unknown) => ({ current: initial }),
     useState(initial: unknown) { return [initial, () => {}]; },
   };
   const screen = loadSource<{ default(): unknown }>('app/(tabs)/account/settings.tsx', {
     react,
-    'expo-router': { useRouter: () => ({ back() {}, replace: (destination: unknown) => { destinations.push(destination); } }) },
+    'expo-router': {
+      useRouter: () => ({ back() {}, replace: (destination: unknown) => { destinations.push(destination); } }),
+      useFocusEffect: (callback: () => unknown) => callback(),
+    },
     'react-native': { ActivityIndicator: 'spinner', Modal: 'modal', StyleSheet: { create: (styles: unknown) => styles }, Text: 'text', View: 'view' },
     '@/components/screen-layout': { ScreenLayout: 'screen-layout' },
     '@/components/ui/button': { Button: 'common-button' },
     '@/components/ui/switch': { Switch: 'switch' },
     '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', muted: '#6b7c76', text: '#203d36', danger: '#b84949', dangerBackground: '#fff0ee' } } },
     '@/lib/account-api': { getAccountProfile: async () => ({ email: 'test@example.test' }), getNotificationSettings: async () => ({}), updateNotificationSetting: async () => ({}) },
-    '@/lib/logout': { logoutFlow: { signOut: async () => ({ error: null }) } },
+    '@/lib/logout': { logoutFlow: { revision: () => 0, signOut: async () => ({ error: null }) } },
     '@/lib/operation-lock': loadSource('lib/operation-lock.ts', {}),
   }, { React: react });
 

@@ -38,6 +38,7 @@ function createScreen() {
   let refresh!: () => void;
   let requests = 0;
   let availabilityWrites = 0;
+  const requestsMade: { url: string; method: string }[] = [];
   let availabilityNotifications = 0;
   let appStateValue = 'active';
   let remoteGroupFreeCount = 1;
@@ -119,19 +120,24 @@ function createScreen() {
   }, {
     React: react,
     fetch: async (url: string, init?: { method?: string; body?: string }) => {
-      if (init?.method === 'PUT' || (init?.method === 'POST' && url.endsWith('/is-free/extend'))) {
+      const method = init?.method ?? 'GET';
+      requestsMade.push({ url, method });
+      if (method === 'PUT' && url === 'http://localhost:3000/api/profiles/me/is-free') {
         availabilityWrites++;
         if (failAvailabilityWrites) return { ok: false, status: 503, json: async () => ({}) };
-        if (init.method === 'PUT') {
-          const body = JSON.parse(init.body ?? '{}') as { is_free: boolean };
-          user = { ...user, is_free: body.is_free, free_until: body.is_free ? user.free_until : null };
-          profileResult = Promise.resolve({ user });
-        } else {
-          user = { ...user, is_free: true, free_until: new Date(now + 30 * 60_000).toISOString() };
-          profileResult = Promise.resolve({ user });
-        }
+        const body = JSON.parse(init?.body ?? '{}') as { is_free: boolean };
+        user = { ...user, is_free: body.is_free, free_until: body.is_free ? user.free_until : null };
+        profileResult = Promise.resolve({ user });
         return { ok: true, status: 200, json: async () => ({ is_free: user.is_free, free_until: user.free_until }) };
       }
+      if (method === 'POST' && url === 'http://localhost:3000/api/profiles/me/is-free/extend') {
+        availabilityWrites++;
+        if (failAvailabilityWrites) return { ok: false, status: 503, json: async () => ({}) };
+        user = { ...user, is_free: true, free_until: new Date(Date.parse(user.free_until ?? new Date(now).toISOString()) + 30 * 60_000).toISOString() };
+        profileResult = Promise.resolve({ user });
+        return { ok: true, status: 200, json: async () => ({ is_free: user.is_free, free_until: user.free_until }) };
+      }
+      if (method !== 'GET' || url !== 'http://localhost:3000/api/groups?limit=20') throw new Error(`Unexpected test request: ${method} ${url}`);
       groupRequests += 1;
       const result = deferredGroups ? await deferredGroups : { groups: [{ id: 'g1', name: 'test group', member_count: 2, free_count: remoteGroupFreeCount }] };
       return { ok: !failGroups, status: failGroups ? 503 : 200, json: async () => result };
@@ -150,6 +156,7 @@ function createScreen() {
     get groupRequests() { return groupRequests; },
     get availabilityWrites() { return availabilityWrites; },
     get availabilityNotifications() { return availabilityNotifications; },
+    get requestsMade() { return requestsMade; },
     advance: (milliseconds: number) => { now += milliseconds; },
     failAuth: () => { fail = true; },
     failGroupApi: () => { failGroups = true; },
@@ -276,6 +283,31 @@ it('refreshes group counts after availability is turned off', async () => {
     assert.ok(screen.groupRequests > before, `a successful availability change should refresh group free counts (${before} -> ${screen.groupRequests})`);
     const rendered = screen.render();
     assert.match(rendered, /\u3044\u307e\u3072\u307e\u3092ON/);
+  } finally { screen.unmount(); }
+});
+
+it('matches method and path for availability writes and the group read', async () => {
+  const screen = createScreen();
+  try {
+    screen.render(); await setImmediate();
+    screen.toggleAvailability();
+    for (let i = 0; i < 5; i++) await setImmediate();
+    assert.ok(screen.requestsMade.some(request => request.method === 'PUT' && request.url.endsWith('/profiles/me/is-free')));
+    assert.ok(screen.requestsMade.some(request => request.method === 'GET' && request.url.endsWith('/groups?limit=20')));
+  } finally { screen.unmount(); }
+});
+
+it('renders the returned 31-minute deadline after extending a timer with one minute remaining', async () => {
+  const screen = createScreen();
+  try {
+    screen.render(); await setImmediate();
+    screen.setAvailability({ is_free: true, free_until: new Date(Date.parse('2026-11-17T12:00:00Z') + 60_000).toISOString() });
+    screen.notifyAvailabilityChanged(); await setImmediate();
+    screen.extendAvailability();
+    for (let i = 0; i < 6; i++) await setImmediate();
+    const deadline = new Date(Date.parse('2026-11-17T12:00:00Z') + 31 * 60_000).toISOString();
+    assert.equal(screen.requestsMade.filter(request => request.method === 'POST' && request.url.endsWith('/profiles/me/is-free/extend')).length, 1);
+    assert.equal(findTimerText(screen.render()), `◷ 自動OFFまで ${formatRemaining(deadline, Date.parse('2026-11-17T12:00:00Z'))}`);
   } finally { screen.unmount(); }
 });
 
@@ -491,11 +523,15 @@ for (const outcome of ['success', 'failure'] as const) {
       screen.advance(1_000);
       screen.changed();
       await setImmediate();
+      const writesBeforeOlderSettles = screen.writes;
       if (outcome === 'success') older.resolve({ username: 'obsolete-profile' });
       else older.reject();
       await setImmediate();
       const afterOlder = screen.render();
       assert.doesNotMatch(afterOlder, /obsolete-profile/);
+      assert.match(afterOlder, /"children":\["test"\]/, 'the cached profile must remain visible until the current request settles');
+      assert.doesNotMatch(afterOlder, /"accessibilityRole":"alert"/, 'an obsolete failure must not render the request error');
+      assert.equal(screen.writes, writesBeforeOlderSettles + 1, 'only the queued current refresh may update state after the obsolete request settles');
       if (outcome === 'success') assert.doesNotMatch(afterOlder, /latest-profile/);
       assert.doesNotMatch(afterOlder, /繝帙・繝諠・ｱ繧貞叙蠕励〒縺阪∪縺帙ｓ縺ｧ縺励◆/, 'the older failure must not surface while the newer request is pending');
       newer.resolve({ username: 'latest-profile' });
@@ -540,6 +576,20 @@ it('does not poll while backgrounded and refreshes again when the app becomes ac
     screen.refresh(); await setImmediate();
     assert.ok(screen.requests > before);
   } finally { screen.unmount(); }
+});
+
+it('shows an expired profile as OFF while the groups request remains pending', async () => {
+  const screen = createScreen();
+  const groups = screen.deferNextGroups();
+  const profile = screen.deferProfiles();
+  try {
+    screen.render();
+    screen.advance(11_000);
+    profile.resolve({ is_free: true, free_until: new Date(Date.parse('2026-11-17T12:00:00Z') + 10_000).toISOString() });
+    await setImmediate(); await setImmediate();
+    assert.match(screen.render(), /\u3044\u307e\u3072\u307e\u3092ON/);
+    assert.equal(screen.groupRequests, 1, 'groups are still pending while the profile state is rendered');
+  } finally { groups.resolve(); screen.unmount(); }
 });
 
 it('keeps only one availability mutation when extension and OFF are invoked before rerender', async () => {
