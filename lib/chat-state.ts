@@ -11,7 +11,10 @@ export type ChatMessage = {
 
 export function mergeMessageStates(current: ChatMessage[], updates: ChatMessage[]) {
   const byId = new Map(current.map(message => [message.id, message]));
-  for (const message of updates) byId.set(message.id, message);
+  for (const message of updates) {
+    const existing = byId.get(message.id);
+    if (!existing || BigInt(message.last_event_seq) > BigInt(existing.last_event_seq)) byId.set(message.id, message);
+  }
   return [...byId.values()].sort((a, b) => {
     const left = BigInt(a.room_seq);
     const right = BigInt(b.room_seq);

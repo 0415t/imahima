@@ -9,11 +9,13 @@ import { DesignTokens } from '@/constants/design-tokens';
 import { apiBaseUrl } from '@/lib/api-url';
 import { notifyAvailabilityChanged, subscribeAvailabilityChanged } from '@/lib/availability-events';
 import { logoutFlow } from '@/lib/logout';
+import { getSharedOperationLock } from '@/lib/operation-lock';
 import { supabase } from '@/lib/supabase';
 import { formatRemaining, isEffectivelyFree } from '@/lib/home-state';
 
 type Profile = { id: string; username: string | null; is_free: boolean | null; free_until: string | null };
 type GroupSummary = { id: string; name: string; member_count: number; free_count: number };
+const availabilityOperationLock = getSharedOperationLock('availability:update');
 
 export default function HomeScreen() {
   const router = useRouter();
@@ -26,11 +28,19 @@ export default function HomeScreen() {
   const [error, setError] = useState<string | null>(null);
   const [groupError, setGroupError] = useState<string | null>(null);
   const requestGeneration = useRef(0);
+  const refreshRef = useRef<((active: () => boolean, invalidate?: boolean) => Promise<void>) | null>(null);
+  const refreshInFlight = useRef(false);
+  const queuedRefresh = useRef<(() => boolean) | null>(null);
   const availabilityRevision = useRef(0);
   const focused = useRef(false);
 
-  const refresh = useCallback(async (active: () => boolean) => {
-    const requestId = ++requestGeneration.current;
+  const refresh = useCallback(async (active: () => boolean, invalidate = true) => {
+    const requestId = invalidate ? ++requestGeneration.current : requestGeneration.current;
+    if (refreshInFlight.current) {
+      queuedRefresh.current = active;
+      return;
+    }
+    refreshInFlight.current = true;
     const revision = logoutFlow.revision();
     const profileAvailabilityRevision = availabilityRevision.current;
     const isCurrent = () => active() && revision === logoutFlow.revision() && requestId === requestGeneration.current;
@@ -76,12 +86,17 @@ export default function HomeScreen() {
       }
     } finally {
       if (isCurrent()) { setIsLoading(false); setGroupLoading(false); }
+      refreshInFlight.current = false;
+      const nextRefresh = queuedRefresh.current;
+      queuedRefresh.current = null;
+      if (nextRefresh?.() && AppState.currentState === 'active') void refreshRef.current?.(nextRefresh);
     }
   }, []);
 
   useFocusEffect(useCallback(() => {
     let mounted = true;
     focused.current = true;
+    refreshRef.current = refresh;
     const active = () => mounted;
     const load = () => { void refresh(active); };
     setIsLoading(true); setGroupLoading(true);
@@ -89,15 +104,23 @@ export default function HomeScreen() {
     const unsubscribeAvailability = subscribeAvailabilityChanged(load);
     const appState = AppState.addEventListener('change', state => { if (state === 'active') load(); });
     const unsubscribe = logoutFlow.subscribe(load);
-    const timer = setInterval(() => { setNow(Date.now()); }, 30_000);
-    return () => { mounted = false; focused.current = false; requestGeneration.current += 1; appState.remove(); unsubscribe(); unsubscribeAvailability(); clearInterval(timer); };
+    const unsubscribeOperationLock = availabilityOperationLock.subscribe(() => setIsSaving(availabilityOperationLock.isLocked()));
+    setIsSaving(availabilityOperationLock.isLocked());
+    const timer = setInterval(() => {
+      if (AppState.currentState !== 'active') return;
+      setNow(Date.now());
+      void refresh(active, false);
+    }, 30_000);
+    return () => {
+      mounted = false; focused.current = false; requestGeneration.current += 1; queuedRefresh.current = null;
+      appState.remove(); unsubscribe(); unsubscribeAvailability(); unsubscribeOperationLock(); clearInterval(timer);
+    };
   }, [refresh]));
 
   async function updateAvailability(isFree: boolean, durationMinutes?: number | null) {
-    if (!supabase || isSaving) return;
+    if (!supabase || !availabilityOperationLock.acquire()) return;
     const revision = logoutFlow.revision();
     const isCurrent = () => revision === logoutFlow.revision();
-    setIsSaving(true);
     setError(null);
     try {
       const { data } = await supabase.auth.getSession();
@@ -120,15 +143,14 @@ export default function HomeScreen() {
     } catch {
       if (isCurrent()) setError('暇状態を更新できませんでした。もう一度お試しください。');
     } finally {
-      if (isCurrent()) setIsSaving(false);
+      availabilityOperationLock.release();
     }
   }
 
   async function extendAvailability() {
-    if (!supabase || isSaving) return;
+    if (!supabase || !availabilityOperationLock.acquire()) return;
     const revision = logoutFlow.revision();
     const isCurrent = () => revision === logoutFlow.revision();
-    setIsSaving(true);
     setError(null);
     try {
       const { data } = await supabase.auth.getSession();
@@ -146,7 +168,7 @@ export default function HomeScreen() {
       notifyAvailabilityChanged();
     } catch {
       if (isCurrent()) setError('タイマーを延長できませんでした。24時間を超えていないか確認してください。');
-    } finally { if (isCurrent()) setIsSaving(false); }
+    } finally { availabilityOperationLock.release(); }
   }
 
   const isFree = isEffectivelyFree(profile?.is_free ?? false, profile?.free_until ?? null, now);

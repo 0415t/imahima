@@ -3,7 +3,7 @@ import {
   ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView,
   StyleSheet, Text, TextInput, useWindowDimensions, View,
 } from 'react-native';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/ui/button';
@@ -160,7 +160,9 @@ export default function GroupChatScreen() {
     <KeyboardAvoidingView style={styles.keyboard} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <View style={[styles.content, desktop && styles.desktopContent]}>
         <View style={[styles.header, desktop && styles.desktopHeader]}>
-          <Pressable accessibilityRole="button" accessibilityLabel="グループに戻る" onPress={() => router.back()}><Text style={styles.back}>‹</Text></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="グループに戻る" onPress={() => router.replace(roomId
+            ? { pathname: '/groups/[id]', params: { id: roomId } } as Href
+            : '/groups' as Href)}><Text style={styles.back}>‹</Text></Pressable>
           <Text numberOfLines={1} style={styles.headerTitle}>{title}</Text>
           <Text style={styles.count}>{memberCount}人</Text>
         </View>

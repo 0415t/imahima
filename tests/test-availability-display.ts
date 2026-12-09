@@ -39,6 +39,8 @@ function createScreen() {
   let requests = 0;
   let availabilityWrites = 0;
   let availabilityNotifications = 0;
+  let appStateValue = 'active';
+  let remoteGroupFreeCount = 1;
   let canUseSession = true;
   let appStateListener: ((state: string) => void) | undefined;
   let logoutListener: (() => void) | undefined;
@@ -92,7 +94,7 @@ function createScreen() {
     'expo-router': { useRouter: () => ({ push() {}, replace() {}, back() {} }), useFocusEffect(effect: () => () => void) {
       if (focusedEffect !== effect) { cleanup?.(); focusedEffect = effect; cleanup = effect(); }
     } },
-    'react-native': { ActivityIndicator: 'spinner', AppState: { currentState: 'active', addEventListener: (_name: string, listener: (state: string) => void) => { appStateListener = listener; return { remove() {} }; } },
+    'react-native': { ActivityIndicator: 'spinner', AppState: { get currentState() { return appStateValue; }, addEventListener: (_name: string, listener: (state: string) => void) => { appStateListener = state => { appStateValue = state; listener(state); }; return { remove() {} }; } },
       Pressable: 'button', ScrollView: 'scroll', StyleSheet: { create: (styles: unknown) => styles }, Text: 'text', View: 'view' },
     'react-native-safe-area-context': { SafeAreaView: 'safe-area' },
     '@/components/groups/group-card': { GroupCard: 'group-card' },
@@ -102,6 +104,7 @@ function createScreen() {
     '@/lib/home-state': { isEffectivelyFree, formatRemaining },
     '@/lib/logout': { logoutFlow: { subscribe(listener: () => void) { logoutListener = listener; return () => { logoutListener = undefined; }; }, revision: () => revision, canUseSession: async () => canUseSession } },
     '@/lib/availability-events': availabilityEvents,
+    '@/lib/operation-lock': loadSource('lib/operation-lock.ts', {}),
     '@/lib/supabase': { hasSupabaseConfig: true, supabase: {
       auth: { async getSession() {
         requests += 1;
@@ -130,7 +133,7 @@ function createScreen() {
         return { ok: true, status: 200, json: async () => ({ is_free: user.is_free, free_until: user.free_until }) };
       }
       groupRequests += 1;
-      const result = deferredGroups ? await deferredGroups : { groups: [] };
+      const result = deferredGroups ? await deferredGroups : { groups: [{ id: 'g1', name: 'test group', member_count: 2, free_count: remoteGroupFreeCount }] };
       return { ok: !failGroups, status: failGroups ? 503 : 200, json: async () => result };
     },
     Date: class extends Date { static now() { return now; } },
@@ -140,6 +143,7 @@ function createScreen() {
   return {
     render,
     refresh: () => appStateListener?.('active'),
+    background: () => appStateListener?.('background'),
     tick: () => refresh(),
     changed: () => appStateListener?.('active'),
     get requests() { return requests; },
@@ -150,6 +154,8 @@ function createScreen() {
     failAuth: () => { fail = true; },
     failGroupApi: () => { failGroups = true; },
     failAvailabilityWrites: () => { failAvailabilityWrites = true; },
+    allowAvailabilityWrites: () => { failAvailabilityWrites = false; },
+    setRemoteGroupFreeCount: (count: number) => { remoteGroupFreeCount = count; },
     deferNextGroups() {
       deferredGroups = new Promise(resolve => { resolveGroups = resolve; });
       return { resolve: (value: unknown = { groups: [] }) => { resolveGroups?.(value); deferredGroups = undefined; } };
@@ -176,6 +182,30 @@ function createScreen() {
       assert.ok(button, 'extension should be available for a finite active timer');
       button.onPress();
     },
+    repeatExtension(count: number) {
+      function find(node: unknown): { onPress(): void } | undefined {
+        if (!node || typeof node !== 'object') return;
+        const item = node as { type?: unknown; props?: { variant?: string; onPress?: () => void }; children?: unknown[] };
+        if (item.type === 'button' && item.props?.variant === 'outline' && item.props.onPress) return item.props as { onPress(): void };
+        return item.children?.map(find).find(Boolean);
+      }
+      const button = find((() => { cursor = 0; callbackCursor = 0; return screen.default(); })());
+      assert.ok(button, 'extension should be available for a finite active timer');
+      for (let index = 0; index < count; index++) button.onPress();
+    },
+    raceOffAndExtension() {
+      const tree = (() => { cursor = 0; callbackCursor = 0; return screen.default(); })();
+      function find(node: unknown, predicate: (props: Record<string, unknown>) => boolean): { onPress(): void } | undefined {
+        if (!node || typeof node !== 'object') return;
+        const item = node as { type?: unknown; props?: Record<string, unknown>; children?: unknown[] };
+        if (item.props?.onPress && predicate(item.props)) return item.props as { onPress(): void };
+        return item.children?.map(child => find(child, predicate)).find(Boolean);
+      }
+      const off = find(tree, props => props.accessibilityRole === 'button');
+      const extend = find(tree, props => props.variant === 'outline');
+      assert.ok(off && extend);
+      off.onPress(); extend.onPress();
+    },
     setAvailability: (values: { username?: string; is_free?: boolean; free_until?: string | null }) => {
       user = { ...user, ...values };
       profileResult = Promise.resolve({ user });
@@ -191,10 +221,10 @@ function createScreen() {
       profileResult = pending.promise;
       return {
         resolve: (options: { username?: string; is_free?: boolean; free_until?: string | null; error?: Error } = {}) => {
-          pending.resolve({ user: { ...user, username: options.username ?? user.username,
+          user = { ...user, username: options.username ?? user.username,
             ...(options.is_free === undefined ? {} : { is_free: options.is_free }),
-            ...(options.free_until === undefined ? {} : { free_until: options.free_until }) }, error: options.error });
-          profileResult = Promise.resolve({ user });
+            ...(options.free_until === undefined ? {} : { free_until: options.free_until }) };
+          pending.resolve({ user, error: options.error });
         },
         reject: () => pending.reject(new Error('offline')),
       };
@@ -282,6 +312,11 @@ for (const failedOperation of ['toggle', 'extend'] as const) {
       assert.equal(findTimerText(screen.render()), `◷ 自動OFFまで ${formatRemaining(extendedDeadline, Date.parse('2026-11-17T12:00:00Z'))}`,
         'the timer text itself must show the refreshed 30-minute server deadline');
       assert.equal(screen.availabilityNotifications, notificationsBeforeWrite, 'a failed write must not publish an additional change event');
+      screen.allowAvailabilityWrites();
+      if (failedOperation === 'toggle') screen.toggleAvailability();
+      else screen.extendAvailability();
+      for (let i = 0; i < 5; i++) await setImmediate();
+      assert.equal(screen.availabilityWrites, 2, 'a failed request must release the shared lock for retry');
     } finally { screen.unmount(); }
   });
 }
@@ -309,7 +344,7 @@ it('refreshes the home timer after an availability event and unsubscribes when f
   } finally { screen.unmount(); }
 });
 
-it('does not let an older availability refresh overwrite the latest extension state', async () => {
+it('discards an obsolete availability refresh and runs one queued refresh afterward', async () => {
   const screen = createScreen();
   try {
     screen.render();
@@ -317,22 +352,19 @@ it('does not let an older availability refresh overwrite the latest extension st
     const older = screen.deferProfiles();
     screen.notifyAvailabilityChanged();
     await setImmediate();
-
     const newer = screen.deferProfiles();
     screen.notifyAvailabilityChanged();
     await setImmediate();
-    newer.resolve({ username: 'latest extension' });
-    await setImmediate();
-    assert.match(screen.render(), /latest extension/);
-
     older.resolve({ username: 'stale extension' });
+    await setImmediate();
+    newer.resolve({ username: 'latest extension' });
     await setImmediate();
     assert.match(screen.render(), /latest extension/);
     assert.doesNotMatch(screen.render(), /stale extension/);
   } finally { screen.unmount(); }
 });
 
-it('refreshes for a new authentication revision while an old profile request is pending', async () => {
+it('queues a refresh for the new authentication revision while the old request is pending', async () => {
   const screen = createScreen();
   const old = screen.deferProfiles();
   try {
@@ -340,14 +372,16 @@ it('refreshes for a new authentication revision while an old profile request is 
     await setImmediate();
     screen.beginLogout();
     screen.finishAuthentication();
+    screen.render();
+    await setImmediate();
     const current = screen.deferProfiles();
     screen.render();
+    await setImmediate();
+    old.resolve({ username: 'old account' });
     await setImmediate();
     current.resolve({ username: 'new account' });
     await setImmediate();
     assert.match(screen.render(), /new account/);
-    old.resolve({ username: 'old account' });
-    await setImmediate();
     assert.doesNotMatch(screen.render(), /old account/);
   } finally { screen.unmount(); }
 });
@@ -455,14 +489,14 @@ for (const outcome of ['success', 'failure'] as const) {
       screen.advance(1_000);
       screen.changed();
       await setImmediate();
+      if (outcome === 'success') older.resolve({ username: 'obsolete-profile' });
+      else older.reject();
+      await setImmediate();
       newer.resolve({ username: 'latest-profile' });
       await setImmediate();
       assert.match(screen.render(), /latest-profile/);
       const writes = screen.writes;
       screen.advance(70_000);
-      if (outcome === 'success') older.resolve({ username: 'obsolete-profile' });
-      else older.reject();
-      await setImmediate();
       assert.equal(screen.writes, writes, 'obsolete completion must not update any state, including the clock');
       const result = screen.render();
       assert.match(result, /latest-profile/);
@@ -471,7 +505,7 @@ for (const outcome of ['success', 'failure'] as const) {
   });
 }
 
-it('advances the timer without polling, then accepts an explicit refresh', async () => {
+it('keeps timer display current and runs one queued poll after a pending refresh', async () => {
   const screen = createScreen();
   try {
     const pending = screen.deferProfiles();
@@ -479,16 +513,66 @@ it('advances the timer without polling, then accepts an explicit refresh', async
     await setImmediate();
     screen.advance(30_000);
     screen.tick();
-    screen.advance(30_000);
-    screen.tick();
     await setImmediate();
-    assert.equal(screen.requests, 1);
+    assert.equal(screen.requests, 1, 'the poll must not overlap the still-pending request');
     pending.resolve({ username: 'slow-profile' });
     await setImmediate();
-    assert.match(screen.render(), /slow-profile/);
-    screen.refresh();
     await setImmediate();
-    assert.equal(screen.requests, 2, 'explicit refresh works after the pending request');
+    assert.match(screen.render(), /slow-profile/);
+    assert.equal(screen.requests, 2, 'the active focused home screen runs one queued refresh after the pending request');
+  } finally { screen.unmount(); }
+});
+
+it('does not poll while backgrounded and refreshes again when the app becomes active', async () => {
+  const screen = createScreen();
+  try {
+    screen.render(); await setImmediate();
+    const before = screen.requests;
+    screen.background();
+    screen.advance(30_000); screen.tick(); await setImmediate();
+    assert.equal(screen.requests, before);
+    screen.refresh(); await setImmediate();
+    assert.ok(screen.requests > before);
+  } finally { screen.unmount(); }
+});
+
+it('keeps only one availability mutation when extension and OFF are invoked before rerender', async () => {
+  const screen = createScreen();
+  try {
+    screen.render(); await setImmediate();
+    screen.raceOffAndExtension();
+    for (let index = 0; index < 5; index++) await setImmediate();
+    assert.equal(screen.availabilityWrites, 1);
+  } finally { screen.unmount(); }
+});
+
+it('refreshes remote availability and group counts on the active home poll', async () => {
+  const screen = createScreen();
+  try {
+    screen.render(); await setImmediate();
+    const requestsBefore = screen.requests;
+    const groupsBefore = screen.groupRequests;
+    screen.setAvailability({ is_free: false, free_until: null });
+    screen.setRemoteGroupFreeCount(2);
+    screen.advance(30_000); screen.tick();
+    await setImmediate(); await setImmediate();
+    assert.equal(screen.requests, requestsBefore + 1);
+    assert.equal(screen.groupRequests, groupsBefore + 1);
+    assert.match(screen.render(), /2人が暇/);
+    assert.match(screen.render(), /いまひまをON/);
+  } finally { screen.unmount(); }
+});
+
+it('releases the shared availability lock after failure so the user can retry', async () => {
+  const screen = createScreen();
+  try {
+    screen.render(); await setImmediate();
+    screen.failAvailabilityWrites();
+    screen.extendAvailability(); await setImmediate(); await setImmediate();
+    assert.equal(screen.availabilityWrites, 1);
+    screen.allowAvailabilityWrites();
+    screen.extendAvailability(); await setImmediate(); await setImmediate();
+    assert.equal(screen.availabilityWrites, 2);
   } finally { screen.unmount(); }
 });
 
@@ -506,9 +590,11 @@ it('an obsolete completion does not allow polling to supersede the latest pendin
     screen.advance(30_000);
     screen.tick();
     await setImmediate();
-    assert.equal(screen.requests, 2);
+    assert.equal(screen.requests, 2, 'the active screen has one serialized refresh in flight');
     latest.resolve({ username: 'latest' });
     await setImmediate();
+    await setImmediate();
+    assert.equal(screen.requests, 3, 'the timer tick is coalesced into one queued request after the older request settles');
     assert.match(screen.render(), /latest/);
     assert.doesNotMatch(screen.render(), /obsolete/);
   } finally { screen.unmount(); }

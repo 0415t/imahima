@@ -77,6 +77,7 @@ it('returns from account settings to the account page using the shared outline b
     '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', muted: '#6b7c76', text: '#203d36', danger: '#b84949', dangerBackground: '#fff0ee' } } },
     '@/lib/account-api': { getAccountProfile: async () => ({ email: 'test@example.test' }), getNotificationSettings: async () => ({}), updateNotificationSetting: async () => ({}) },
     '@/lib/logout': { logoutFlow: { signOut: async () => ({ error: null }) } },
+    '@/lib/operation-lock': loadSource('lib/operation-lock.ts', {}),
   }, { React: react });
 
   function find(node: unknown): { title: string; variant?: string; onPress(): void } | undefined {
