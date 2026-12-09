@@ -15,7 +15,7 @@ export type ScreenLayoutProps = {
 export function ScreenLayout({ title, subtitle, headerRight, children, contentStyle }: ScreenLayoutProps) {
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
-      <ScrollView contentContainerStyle={styles.scrollContent}>
+      <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
         <View style={styles.content}>
           <View style={styles.header}>
             <View style={styles.heading}>

@@ -199,7 +199,7 @@ export default function GroupChatScreen() {
           <TextInput
             accessibilityLabel="メッセージ"
             value={draft}
-            onChangeText={setDraft}
+            onChangeText={value => { if (!draft.trim() && value.trim()) requestState.current.beginMessageComposition(); setDraft(value); }}
             placeholder="メッセージを入力"
             placeholderTextColor={DesignTokens.colors.muted}
             multiline

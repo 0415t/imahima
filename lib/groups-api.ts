@@ -37,6 +37,20 @@ export async function listGroups() {
   return result.groups;
 }
 
+export async function countGroups() {
+  let count = 0;
+  let offset = 0;
+  while (true) {
+    const result = await groupRequest<{ groups: GroupSummary[]; next_offset: number | null }>(`/groups?limit=100&offset=${offset}`);
+    count += result.groups.length;
+    if (result.next_offset === null) return count;
+    if (!Number.isSafeInteger(result.next_offset) || result.next_offset <= offset || result.next_offset > 100_000) {
+      throw new Error('Group count could not be verified');
+    }
+    offset = result.next_offset;
+  }
+}
+
 export function getGroup(id: string) { return groupRequest<GroupDetails>(`/groups/${encodeURIComponent(id)}`); }
 export function getGroupMembers(id: string) { return groupRequest<{ members: GroupMember[]; evaluated_at: string }>(`/groups/${encodeURIComponent(id)}/members?limit=100`); }
 export function getInviteCode(id: string) { return groupRequest<{ invite_code: string }>(`/groups/${encodeURIComponent(id)}/invite-code`); }

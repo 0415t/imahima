@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { setImmediate } from 'node:timers/promises';
 import { it } from 'node:test';
 import { createOperationLock, getSharedOperationLock } from '../lib/operation-lock';
 
@@ -35,7 +36,7 @@ it('waits for a shared operation to release before allowing a refreshed read to 
   assert.equal(lock.acquire(), true);
   let released = false;
   const waiting = lock.waitUntilReleased().then(() => { released = true; });
-  await Promise.resolve();
+  await setImmediate();
   assert.equal(released, false);
   lock.release();
   await waiting;

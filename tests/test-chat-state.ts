@@ -54,6 +54,27 @@ it('does not let an older send completion clear the ID for a later submission of
   assert.equal(state.messageId('room-a', 'user-a', 'hello'), newId);
 });
 
+it('uses a new client message id when the user starts a fresh composition with a previously failed body', () => {
+  let serial = 0;
+  const state = createChatRequestState(() => `id-${++serial}`);
+  const failedId = state.messageId('room-a', 'user-a', 'same body');
+  state.beginMessageComposition();
+  const newCompositionId = state.messageId('room-a', 'user-a', 'same body');
+  assert.notEqual(newCompositionId, failedId);
+  state.clearMessageId('room-a', 'user-a', 'same body', failedId);
+  assert.equal(state.messageId('room-a', 'user-a', 'same body'), newCompositionId);
+});
+
+it('keeps event synchronization available after a retry of previously loaded history fails', async () => {
+  const state = createChatRequestState(() => 'unused');
+  const first = state.beginHistoryRequest();
+  assert.equal(state.completeHistory(first, '10'), true);
+  const retry = state.beginHistoryRequest();
+  await assert.rejects(state.runHistoryRequest(retry, async () => { throw new Error('offline'); }, () => {}), /offline/);
+  const sync = state.beginSyncRequest(state.currentGeneration());
+  assert.ok(sync, 'a failed refresh must not permanently disable event synchronization');
+});
+
 it('invalidates results from an earlier chat focus generation', () => {
   const state = createChatRequestState(() => 'unused');
   const oldRequest = state.beginGeneration();

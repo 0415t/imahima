@@ -419,6 +419,8 @@ it('clears cached profile data after refresh failures', async () => {
     await setImmediate();
     assert.equal(screen.dirty, true, 'a failed refresh must still schedule a render');
     const expired = screen.render();
+    assert.doesNotMatch(expired, /spinner/, 'a settled failed refresh must not leave the loading indicator visible');
+    assert.match(expired, /再読み込み/, 'the failed refresh must expose a retry action');
     assert.doesNotMatch(expired, /いま暇をOFF|\"children\":\[\"test\"\]/);
     assert.match(expired, /ホーム情報を取得できませんでした/);
   } finally { screen.unmount(); }
@@ -492,6 +494,10 @@ for (const outcome of ['success', 'failure'] as const) {
       if (outcome === 'success') older.resolve({ username: 'obsolete-profile' });
       else older.reject();
       await setImmediate();
+      const afterOlder = screen.render();
+      assert.doesNotMatch(afterOlder, /obsolete-profile/);
+      if (outcome === 'success') assert.doesNotMatch(afterOlder, /latest-profile/);
+      assert.doesNotMatch(afterOlder, /繝帙・繝諠・ｱ繧貞叙蠕励〒縺阪∪縺帙ｓ縺ｧ縺励◆/, 'the older failure must not surface while the newer request is pending');
       newer.resolve({ username: 'latest-profile' });
       await setImmediate();
       assert.match(screen.render(), /latest-profile/);
