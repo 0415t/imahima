@@ -28,14 +28,14 @@ export default function HomeScreen() {
   const [error, setError] = useState<string | null>(null);
   const [groupError, setGroupError] = useState<string | null>(null);
   const requestGeneration = useRef(0);
-  const refreshRef = useRef<((active: () => boolean) => Promise<void>) | null>(null);
+  const refreshRef = useRef<((active: () => boolean, invalidate?: boolean) => Promise<void>) | null>(null);
   const refreshInFlight = useRef(false);
   const queuedRefresh = useRef<(() => boolean) | null>(null);
   const availabilityRevision = useRef(0);
   const focused = useRef(false);
 
-  const refresh = useCallback(async (active: () => boolean) => {
-    const requestId = ++requestGeneration.current;
+  const refresh = useCallback(async (active: () => boolean, invalidate = true) => {
+    const requestId = invalidate ? ++requestGeneration.current : requestGeneration.current;
     if (refreshInFlight.current) {
       queuedRefresh.current = active;
       return;
@@ -89,7 +89,7 @@ export default function HomeScreen() {
       refreshInFlight.current = false;
       const nextRefresh = queuedRefresh.current;
       queuedRefresh.current = null;
-      if (nextRefresh?.()) void refreshRef.current?.(nextRefresh);
+      if (nextRefresh?.() && AppState.currentState === 'active') void refreshRef.current?.(nextRefresh);
     }
   }, []);
 
@@ -109,7 +109,7 @@ export default function HomeScreen() {
     const timer = setInterval(() => {
       if (AppState.currentState !== 'active') return;
       setNow(Date.now());
-      load();
+      void refresh(active, false);
     }, 30_000);
     return () => {
       mounted = false; focused.current = false; requestGeneration.current += 1; queuedRefresh.current = null;

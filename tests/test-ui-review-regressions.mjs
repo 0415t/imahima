@@ -121,8 +121,9 @@ function loadTimerSettings() {
     '@/lib/supabase': { supabase: { auth: { getSession: async () => ({ data: { session: { access_token: 'test' } } }) } } },
     '@/lib/operation-lock': loadSource('lib/operation-lock.ts', {}),
   }, { React: react, fetch: (_url, init) => { requestCount++; requestBody = init.body; return new Promise((resolve, reject) => { resolveRequest = resolve; rejectRequest = reject; }); } });
+  const render = () => { cursor = 0; callbackCursor = 0; return screen.default(); };
   return {
-    render() { cursor = 0; callbackCursor = 0; return screen.default(); },
+    render,
     fail() { rejectRequest(new Error('network')); },
     succeed() { resolveRequest({ ok: true }); },
     get replacements() { return replacements; },
@@ -131,7 +132,100 @@ function loadTimerSettings() {
     get requestBody() { return requestBody; },
     setRevision(value) { revision = value; },
     blur() { focused = false; focusCleanup?.(); focusCallback = undefined; },
+    focus() { focused = true; render(); },
     isFocused() { return focused; },
+  };
+}
+
+function loadHomeScreen() {
+  const states = [];
+  const refs = [];
+  const callbacks = [];
+  let cursor = 0;
+  let callbackCursor = 0;
+  let focusCallback;
+  let focusCleanup;
+  let intervalCallback;
+  let appState = 'active';
+  let elapsedMs = 0;
+  let revision = 0;
+  const appStateListeners = new Set();
+  const logoutListeners = new Set();
+  const availabilityListeners = new Set();
+  const profileReads = [];
+  const lockListeners = new Set();
+  const availabilityLock = {
+    acquire: () => true,
+    release() {},
+    isLocked: () => false,
+    subscribe(listener) { lockListeners.add(listener); return () => lockListeners.delete(listener); },
+  };
+  const supabase = {
+    auth: { getSession: async () => ({ data: { session: { user: { id: 'user-1' }, access_token: 'test-token' } }, error: null }) },
+    from: () => ({ select: () => ({ eq: () => ({ maybeSingle: () => new Promise(resolve => profileReads.push({ resolve })) }) }) }),
+  };
+  const react = {
+    createElement,
+    useState(initial) {
+      const index = cursor++;
+      if (!(index in states)) states[index] = initial;
+      return [states[index], next => { states[index] = typeof next === 'function' ? next(states[index]) : next; }];
+    },
+    useRef(initial) { const index = cursor++; return refs[index] ??= { current: initial }; },
+    useCallback(fn, deps) {
+      const index = callbackCursor++;
+      const previous = callbacks[index];
+      if (!previous || previous.deps.length !== deps.length || deps.some((value, key) => !Object.is(value, previous.deps[key]))) callbacks[index] = { deps, value: fn };
+      return callbacks[index].value;
+    },
+  };
+  const screen = loadSource('app/(tabs)/home.tsx', {
+    react,
+    'expo-router': { useRouter: () => ({ push() {}, replace() {} }), useFocusEffect: callback => {
+      if (focusCallback !== callback) { focusCleanup?.(); focusCallback = callback; focusCleanup = callback(); }
+    } },
+    'react-native': {
+      ActivityIndicator: 'spinner', AppState: {
+        get currentState() { return appState; },
+        addEventListener(_event, listener) { appStateListeners.add(listener); return { remove: () => appStateListeners.delete(listener) }; },
+      }, Pressable: 'pressable', ScrollView: 'scroll', StyleSheet: { create: value => value }, Text: 'text', View: 'view',
+    },
+    'react-native-safe-area-context': { SafeAreaView: 'safe-area' },
+    '@/components/groups/group-card': { GroupCard: 'group-card' },
+    '@/components/ui/button': { Button: 'button' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', secondary: '#e3f5e9', surface: '#fff', muted: '#6b7c76', danger: '#b84949', dangerBackground: '#fff0ee' }, spacing: {}, radii: {}, sizes: {}, typography: {} } },
+    '@/lib/api-url': { apiBaseUrl: () => 'http://localhost:3000/api' },
+    '@/lib/availability-events': {
+      subscribeAvailabilityChanged(listener) { availabilityListeners.add(listener); return () => availabilityListeners.delete(listener); },
+      notifyAvailabilityChanged() { for (const listener of availabilityListeners) listener(); },
+    },
+    '@/lib/logout': { logoutFlow: {
+      revision: () => revision,
+      canUseSession: async () => true,
+      subscribe(listener) { logoutListeners.add(listener); return () => logoutListeners.delete(listener); },
+    } },
+    '@/lib/operation-lock': { getSharedOperationLock: () => availabilityLock },
+    '@/lib/supabase': { supabase },
+    '@/lib/home-state': { formatRemaining: () => '30分', isEffectivelyFree: value => Boolean(value) },
+  }, {
+    React: react,
+    setInterval(callback) { intervalCallback = callback; return 1; },
+    clearInterval() { intervalCallback = undefined; },
+    fetch: async (_url, init) => init?.method === 'PUT'
+      ? { ok: true, json: async () => ({ is_free: false, free_until: null }) }
+      : { ok: true, json: async () => ({ groups: [] }) },
+  });
+  return {
+    render() { cursor = 0; callbackCursor = 0; return screen.default(); },
+    resolveProfile(index, profile) { profileReads[index]?.resolve({ data: profile, error: null }); },
+    get profileReadCount() { return profileReads.length; },
+    tick(milliseconds = 30_000) { elapsedMs += milliseconds; intervalCallback?.(); },
+    get elapsedMs() { return elapsedMs; },
+    changeAppState(state) { appState = state; for (const listener of appStateListeners) listener(state); },
+    changeAuth() { revision += 1; for (const listener of logoutListeners) listener(); },
+    blur() { focusCleanup?.(); focusCallback = undefined; },
+    get availabilityListenerCount() { return availabilityListeners.size; },
+    cleanup() { focusCleanup?.(); focusCleanup = undefined; },
   };
 }
 
@@ -192,6 +286,7 @@ function loadProfileEditor() {
   let cleanup;
   let resolveSave;
   let profileName = 'Name';
+  let profileReads = 0;
   const replacements = [];
   const react = {
     createElement,
@@ -218,10 +313,10 @@ function loadProfileEditor() {
     '@/components/screen-layout': { ScreenLayout: 'screen-layout' }, '@/components/ui/button': { Button: 'button' }, '@/components/ui/text-field': { TextField: 'text-field' },
     '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', text: '#203d36', muted: '#6b7c76', danger: '#b84949', dangerBackground: '#fff0ee' }, spacing: {}, radii: {}, sizes: {}, typography: {} } },
     '@/lib/account-api': {
-      getAccountProfile: async () => ({ profile: { username: profileName } }),
+      getAccountProfile: async () => { profileReads += 1; return { profile: { username: profileName } }; },
       updateDisplayName: name => new Promise(resolve => { resolveSave = () => { profileName = name; resolve(); }; }),
     },
-    '@/lib/display-name': { normalizeDisplayName: value => value },
+    '@/lib/display-name': { normalizeDisplayName: value => value.trim() },
     '@/lib/operation-lock': loadSource('lib/operation-lock.ts', {}),
     '@/lib/logout': { logoutFlow: { revision: () => 0 } },
   }, { React: react });
@@ -229,6 +324,7 @@ function loadProfileEditor() {
     render() { cursor = 0; callbackCursor = 0; return screen.default(); },
     resolveSave() { resolveSave?.(); },
     replacements,
+    get profileReads() { return profileReads; },
     blur() { focusCleanup?.(); focusCallback = undefined; },
     cleanup() { cleanup?.(); focusCleanup?.(); },
   };
@@ -522,6 +618,177 @@ test('timer save cannot be repeated and does not navigate after blur or authenti
   assert.equal(switched.replacements, 0, 'a response from the previous auth revision must not navigate');
 });
 
+test('timer save from a previous focus cannot redirect after refocus, and its lock releases for a new save', async () => {
+  const screen = loadTimerSettings();
+  const findButton = () => {
+    const visit = node => {
+      if (!node || typeof node !== 'object') return;
+      if (node.type === 'button' && node.props?.loading !== undefined) return node;
+      for (const child of node.children ?? []) {
+        const found = Array.isArray(child) ? child.map(visit).find(Boolean) : visit(child);
+        if (found) return found;
+      }
+    };
+    return visit(screen.render());
+  };
+  findButton().props.onPress();
+  await new Promise(setImmediate);
+  screen.blur();
+  screen.focus();
+  assert.equal(findButton().props.disabled, true, 'the prior request keeps the shared lock through blur and refocus');
+  screen.succeed();
+  await new Promise(setImmediate);
+  assert.equal(screen.replacements, 0, 'success from a previous focus generation cannot redirect');
+  assert.equal(findButton().props.disabled, false, 'completion releases the shared lock');
+  findButton().props.onPress();
+  await new Promise(setImmediate);
+  assert.equal(screen.requestCount, 2, 'a later save can start after the previous request completes');
+  screen.succeed();
+  await new Promise(setImmediate);
+  assert.equal(screen.replacements, 1, 'the current focus generation may navigate after success');
+});
+
+test('timer failure from a previous focus cannot show an error after refocus and the operation can be retried', async () => {
+  const screen = loadTimerSettings();
+  const find = (type, predicate = () => true) => {
+    const visit = node => {
+      if (!node || typeof node !== 'object') return;
+      if (node.type === type && predicate(node)) return node;
+      for (const child of node.children ?? []) {
+        const found = Array.isArray(child) ? child.map(visit).find(Boolean) : visit(child);
+        if (found) return found;
+      }
+    };
+    return visit(screen.render());
+  };
+  find('button', node => node.props?.loading !== undefined).props.onPress();
+  await new Promise(setImmediate);
+  screen.blur();
+  screen.focus();
+  screen.fail();
+  await new Promise(setImmediate);
+  assert.doesNotMatch(JSON.stringify(screen.render()), /暇状態を更新できませんでした/, 'failure from a previous focus cannot publish an error');
+  assert.equal(find('button', node => node.props?.loading !== undefined).props.disabled, false);
+  find('button', node => node.props?.loading !== undefined).props.onPress();
+  await new Promise(setImmediate);
+  assert.equal(screen.requestCount, 2);
+  screen.succeed();
+  await new Promise(setImmediate);
+  assert.equal(screen.replacements, 1);
+});
+
+test('timer save response after an auth revision change is ignored after refocus', async () => {
+  const screen = loadTimerSettings();
+  const findButton = () => {
+    const visit = node => {
+      if (!node || typeof node !== 'object') return;
+      if (node.type === 'button' && node.props?.loading !== undefined) return node;
+      for (const child of node.children ?? []) {
+        const found = Array.isArray(child) ? child.map(visit).find(Boolean) : visit(child);
+        if (found) return found;
+      }
+    };
+    return visit(screen.render());
+  };
+  findButton().props.onPress();
+  await new Promise(setImmediate);
+  screen.blur();
+  screen.setRevision(1);
+  screen.focus();
+  screen.succeed();
+  await new Promise(setImmediate);
+  assert.equal(screen.replacements, 0, 'auth revision change prevents stale navigation after refocus');
+});
+
+test('home coalesces long-running ordinary polls without invalidating results or starting overlapping reads', async () => {
+  const screen = loadHomeScreen();
+  screen.render();
+  await new Promise(setImmediate);
+  assert.equal(screen.profileReadCount, 1);
+  screen.tick(30_000);
+  screen.tick(30_000);
+  screen.tick(30_000);
+  assert.ok(screen.elapsedMs >= 35_000, 'the response remains pending beyond the 30-second polling interval');
+  await new Promise(setImmediate);
+  assert.equal(screen.profileReadCount, 1, 'multiple polls during the 35+ second request coalesce');
+
+  screen.resolveProfile(0, { id: 'user-1', username: 'First response', is_free: false, free_until: null });
+  await new Promise(setImmediate);
+  assert.match(JSON.stringify(screen.render()), /First response/, 'the in-flight response is not invalidated by ordinary polling');
+  assert.equal(screen.profileReadCount, 2, 'coalesced polling starts one follow-up after completion');
+  screen.resolveProfile(1, { id: 'user-1', username: 'Second response', is_free: false, free_until: null });
+  await new Promise(setImmediate);
+  assert.match(JSON.stringify(screen.render()), /Second response/, 'the follow-up result is rendered too');
+  assert.equal(screen.profileReadCount, 2, 'no duplicate read is left in flight');
+  screen.cleanup();
+});
+
+test('home drops queued refresh while backgrounded and refreshes when the app becomes active', async () => {
+  const screen = loadHomeScreen();
+  screen.render();
+  await new Promise(setImmediate);
+  screen.tick();
+  await new Promise(setImmediate);
+  screen.changeAppState('background');
+  screen.resolveProfile(0, { id: 'user-1', username: 'Background completion', is_free: false, free_until: null });
+  await new Promise(setImmediate);
+  assert.equal(screen.profileReadCount, 1, 'queued work does not start another API read in the background');
+  screen.changeAppState('active');
+  await new Promise(setImmediate);
+  assert.equal(screen.profileReadCount, 2, 'activation triggers a fresh read');
+  screen.resolveProfile(1, { id: 'user-1', username: 'Active refresh', is_free: false, free_until: null });
+  await new Promise(setImmediate);
+  assert.match(JSON.stringify(screen.render()), /Active refresh/);
+  screen.cleanup();
+});
+
+test('home preserves forced auth and availability invalidation and ignores responses after blur', async () => {
+  const screen = loadHomeScreen();
+  screen.render();
+  await new Promise(setImmediate);
+  screen.changeAuth();
+  screen.resolveProfile(0, { id: 'user-1', username: 'Stale auth result', is_free: false, free_until: null });
+  await new Promise(setImmediate);
+  assert.doesNotMatch(JSON.stringify(screen.render()), /Stale auth result/);
+  assert.equal(screen.profileReadCount, 2, 'auth change queues a fresh read after invalidating the old one');
+  screen.resolveProfile(1, { id: 'user-1', username: 'Current auth result', is_free: true, free_until: '2099-01-01T00:00:00Z' });
+  await new Promise(setImmediate);
+  assert.match(JSON.stringify(screen.render()), /Current auth result/);
+
+  screen.tick();
+  await new Promise(setImmediate);
+  assert.equal(screen.profileReadCount, 3);
+  const tree = screen.render();
+  const findOffButton = node => {
+    if (!node || typeof node !== 'object') return;
+    if (node.type === 'pressable' && JSON.stringify(node.children).includes('いま暇をOFF')) return node;
+    for (const child of node.children ?? []) {
+      const found = Array.isArray(child) ? child.map(findOffButton).find(Boolean) : findOffButton(child);
+      if (found) return found;
+    }
+  };
+  findOffButton(tree).props.onPress();
+  await new Promise(setImmediate);
+  assert.equal(screen.profileReadCount, 3, 'the availability event queues a forced read behind the old one');
+  screen.resolveProfile(2, { id: 'user-1', username: 'Current auth result', is_free: true, free_until: '2099-01-01T00:00:00Z' });
+  await new Promise(setImmediate);
+  assert.doesNotMatch(JSON.stringify(screen.render()), /いま暇をOFF/, 'old profile availability cannot undo the successful OFF action');
+  assert.equal(screen.profileReadCount, 4);
+  screen.resolveProfile(3, { id: 'user-1', username: 'Current auth result', is_free: false, free_until: null });
+  await new Promise(setImmediate);
+  screen.cleanup();
+
+  const blurred = loadHomeScreen();
+  blurred.render();
+  await new Promise(setImmediate);
+  blurred.blur();
+  blurred.resolveProfile(0, { id: 'user-1', username: 'After blur', is_free: false, free_until: null });
+  await new Promise(setImmediate);
+  assert.doesNotMatch(JSON.stringify(blurred.render()), /After blur/);
+  assert.equal(blurred.profileReadCount, 1, 'blur invalidates the result and prevents queued refresh');
+  blurred.cleanup();
+});
+
 test('notification settings serialize same-render toggles and use the latest result for the next setting', async () => {
   const screen = loadNotificationSettings();
   try {
@@ -610,13 +877,14 @@ test('profile save completion after blur does not navigate again', async () => {
       };
       return find(tree);
     })();
-    textField.props.onChangeText('Updated');
+    textField.props.onChangeText('  Updated  ');
     visit(screen.render()).props.onPress();
     await new Promise(setImmediate);
     screen.blur(); screen.resolveSave(); await new Promise(setImmediate);
     assert.equal(screen.replacements.length, 0);
-    const resumed = screen.render();
+    screen.render();
     await new Promise(setImmediate);
+    const resumed = screen.render();
     const resumedField = (() => {
       const find = node => {
         if (!node || typeof node !== 'object') return;
@@ -628,7 +896,8 @@ test('profile save completion after blur does not navigate again', async () => {
       };
       return find(resumed);
     })();
-    assert.equal(resumedField.props.value, 'Updated', 'focus after an off-screen save reloads the persisted profile');
+    assert.equal(screen.profileReads, 2, 'refocus completes a fresh profile read');
+    assert.equal(resumedField.props.value, 'Updated', 'fresh rendered state reflects persisted normalized data, not the draft');
   } finally { screen.cleanup(); }
 });
 

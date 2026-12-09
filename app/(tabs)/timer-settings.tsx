@@ -35,17 +35,21 @@ export default function TimerSettingsScreen() {
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const focused = useRef(false);
+  const focusGeneration = useRef(0);
 
   useFocusEffect(useCallback(() => {
+    const generation = ++focusGeneration.current;
     focused.current = true;
     const unsubscribe = availabilityOperationLock.subscribe(() => setIsSaving(availabilityOperationLock.isLocked()));
     setIsSaving(availabilityOperationLock.isLocked());
-    return () => { focused.current = false; unsubscribe(); };
+    return () => { focused.current = false; focusGeneration.current = generation + 1; unsubscribe(); };
   }, []));
 
   async function startAvailability() {
     if (!supabase || !availabilityOperationLock.acquire()) return;
     const revision = logoutFlow.revision();
+    const generation = focusGeneration.current;
+    const isCurrent = () => focused.current && generation === focusGeneration.current && revision === logoutFlow.revision();
     const selectedDuration = customSelected ? parseCustomMinutes(customDuration) : duration;
     if (selectedDuration === undefined) {
       setError('時間は1〜1440分の整数で入力してください。');
@@ -63,12 +67,11 @@ export default function TimerSettingsScreen() {
         body: JSON.stringify({ is_free: true, duration_minutes: selectedDuration }),
       });
       if (!response.ok) throw new Error();
-      if (focused.current && revision === logoutFlow.revision()) router.replace('/(tabs)/home');
+      if (isCurrent()) router.replace('/(tabs)/home');
     } catch {
-      if (focused.current && revision === logoutFlow.revision()) setError('暇状態を更新できませんでした。もう一度お試しください。');
+      if (isCurrent()) setError('暇状態を更新できませんでした。もう一度お試しください。');
     } finally {
       availabilityOperationLock.release();
-      if (focused.current) setIsSaving(availabilityOperationLock.isLocked());
     }
   }
 
