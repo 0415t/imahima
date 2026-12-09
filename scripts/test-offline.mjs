@@ -22,6 +22,7 @@ const files = [
   'tests/test-free-end-action.ts',
   'tests/test-free-end-notifications.ts',
   'tests/test-groups.ts',
+  'tests/test-groups-api-count.ts',
   'tests/test-issue36-process.mjs',
   'tests/test-logout.ts',
   'tests/test-web-logout.ts',

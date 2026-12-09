@@ -50,6 +50,7 @@ export function createChatRequestState(createId: () => string) {
       }
       return pending.id;
     },
+    beginMessageComposition() { pending = null; },
     clearMessageId(roomId: string, userId: string, body: string, messageId: string) {
       if (pending?.roomId === roomId && pending.userId === userId && pending.body === body && pending.id === messageId) {
         pending = null;
@@ -87,6 +88,7 @@ export function createChatRequestState(createId: () => string) {
         return true;
       } catch (error) {
         if (!isHistoryCurrent(request)) return false;
+        historyReady = hasLoadedHistory;
         throw error;
       }
     },

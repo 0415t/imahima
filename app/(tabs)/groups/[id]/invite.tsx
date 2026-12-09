@@ -11,15 +11,17 @@ import { shareInviteMessage } from '@/lib/invite-sharing';
 export default function GroupInviteScreen() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const [code, setCode] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [shareStatus, setShareStatus] = useState<string | null>(null);
+  const [invite, setInvite] = useState<{ groupId: string; code: string | null; loading: boolean; error: string | null }>({ groupId: id, code: null, loading: true, error: null });
+  const currentInvite = invite.groupId === id;
+  const code = currentInvite ? invite.code : null;
+  const loading = !currentInvite || invite.loading;
+  const error = currentInvite ? invite.error : null;
+  const [shareResult, setShareResult] = useState<{ groupId: string; message: string } | null>(null);
+  const shareStatus = shareResult?.groupId === id ? shareResult.message : null;
   useEffect(() => {
     let active = true;
-    void getInviteCode(id).then(result => { if (active) setCode(result.invite_code); })
-      .catch(reason => { if (active) setError(reason instanceof Error ? reason.message : '招待コードを取得できませんでした。'); })
-      .finally(() => { if (active) setLoading(false); });
+    void getInviteCode(id).then(result => { if (active) setInvite({ groupId: id, code: result.invite_code, loading: false, error: null }); })
+      .catch(reason => { if (active) setInvite({ groupId: id, code: null, loading: false, error: reason instanceof Error ? reason.message : '招待コードを取得できませんでした。' }); });
     return () => { active = false; };
   }, [id]);
   async function shareCode() {
@@ -31,7 +33,7 @@ export default function GroupInviteScreen() {
         if (typeof navigator === 'undefined' || !navigator.clipboard) throw new Error('Clipboard unavailable');
         await navigator.clipboard.writeText(value);
       });
-    setShareStatus(result === 'copied' ? '招待コードをコピーしました。' : result === 'failed' ? '共有できませんでした。招待コードを選択してコピーしてください。' : null);
+    setShareResult(result === 'copied' ? { groupId: id, message: '招待コードをコピーしました。' } : result === 'failed' ? { groupId: id, message: '共有できませんでした。招待コードを選択してコピーしてください。' } : null);
   }
   return <ScreenLayout title="グループ招待" contentStyle={styles.body}>
     <Text style={styles.title}>招待コードで、{ '\n' }友達を招待しよう。</Text>

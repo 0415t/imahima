@@ -7,6 +7,7 @@ import { useEntryAuth } from '@/lib/entry-auth';
 export default function TabLayout() {
   const { protectedGate, signedIn } = useEntryAuth();
   return <Tabs
+    backBehavior="history"
     screenOptions={{ headerShown: false, tabBarHideOnKeyboard: true }}
     tabBar={(props) => <BottomNavigation {...props} />}
     screenLayout={Platform.OS === 'web'

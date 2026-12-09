@@ -6,26 +6,31 @@ import { ScreenLayout } from '@/components/screen-layout';
 import { Button } from '@/components/ui/button';
 import { DesignTokens } from '@/constants/design-tokens';
 import { getAccountProfile, type AccountProfile } from '@/lib/account-api';
-import { listGroups } from '@/lib/groups-api';
+import { countGroups } from '@/lib/groups-api';
 import { isEffectivelyFree } from '@/lib/home-state';
+import { subscribeAvailabilityChanged } from '@/lib/availability-events';
+import { logoutFlow } from '@/lib/logout';
 
 export default function AccountTab() {
   const router = useRouter();
   const [profile, setProfile] = useState<AccountProfile | null>(null);
   const [email, setEmail] = useState('');
-  const [groupCount, setGroupCount] = useState(0);
+  const [groupCount, setGroupCount] = useState<number | null>(null);
+  const [groupCountError, setGroupCountError] = useState<string | null>(null);
+  const [groupCountLoading, setGroupCountLoading] = useState(true);
   const [now, setNow] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const availabilityTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const requestGeneration = useRef(0);
+  const profileGeneration = useRef(0);
+  const groupsGeneration = useRef(0);
   const focused = useRef(false);
 
-  const load = useCallback(async (active: () => boolean) => {
-    const requestId = ++requestGeneration.current;
-    const current = () => active() && requestGeneration.current === requestId;
+  const loadProfile = useCallback(async (active: () => boolean) => {
+    const requestId = ++profileGeneration.current;
+    const current = () => active() && profileGeneration.current === requestId;
     try {
-      const [account, groups] = await Promise.all([getAccountProfile(), listGroups()]);
+      const account = await getAccountProfile();
       if (current()) {
         if (availabilityTimer.current) clearTimeout(availabilityTimer.current);
         availabilityTimer.current = null;
@@ -34,23 +39,40 @@ export default function AccountTab() {
         if (account.profile.is_free && Number.isFinite(deadline) && deadline > clock) {
           availabilityTimer.current = setTimeout(() => { availabilityTimer.current = null; setNow(Date.now()); }, deadline - clock);
         }
-        setProfile(account.profile); setEmail(account.email); setGroupCount(groups.length); setNow(clock); setError(null);
+        setProfile(account.profile); setEmail(account.email); setNow(clock); setError(null);
       }
     } catch (reason) {
       if (current()) setError(reason instanceof Error ? reason.message : 'アカウントを読み込めませんでした。');
     } finally { if (current()) setLoading(false); }
   }, []);
 
+  const loadGroupCount = useCallback(async (active: () => boolean) => {
+    const requestId = ++groupsGeneration.current;
+    const authRevision = logoutFlow.revision();
+    const requestCurrent = () => active() && groupsGeneration.current === requestId;
+    const current = () => requestCurrent() && logoutFlow.revision() === authRevision;
+    try {
+      const count = await countGroups();
+      if (current()) { setGroupCount(count); setGroupCountError(null); }
+    } catch (reason) {
+      if (current()) { setGroupCount(null); setGroupCountError(reason instanceof Error ? reason.message : 'グループ数を取得できませんでした。'); }
+    } finally { if (requestCurrent()) setGroupCountLoading(false); }
+  }, []);
+
   useFocusEffect(useCallback(() => {
     let mounted = true; focused.current = true;
     setLoading(true);
-    void load(() => mounted);
-    return () => { mounted = false; focused.current = false; requestGeneration.current += 1; if (availabilityTimer.current) clearTimeout(availabilityTimer.current); availabilityTimer.current = null; };
-  }, [load]));
+    setGroupCountLoading(true);
+    setGroupCount(null); setGroupCountError(null);
+    void loadProfile(() => mounted);
+    void loadGroupCount(() => mounted);
+    const unsubscribeAvailability = subscribeAvailabilityChanged(() => { void loadProfile(() => mounted); });
+    return () => { mounted = false; focused.current = false; profileGeneration.current += 1; groupsGeneration.current += 1; unsubscribeAvailability(); if (availabilityTimer.current) clearTimeout(availabilityTimer.current); availabilityTimer.current = null; };
+  }, [loadGroupCount, loadProfile]));
 
   return <ScreenLayout title="マイページ" contentStyle={styles.body}>
     {loading ? <ActivityIndicator color={DesignTokens.colors.primary} /> : null}
-    {error ? <Pressable accessibilityRole="button" disabled={loading} onPress={() => { setLoading(true); void load(() => focused.current); }}><Text accessibilityRole="alert" style={styles.error}>{error}　再読み込み</Text></Pressable> : null}
+    {error ? <Pressable accessibilityRole="button" disabled={loading} onPress={() => { setLoading(true); void loadProfile(() => focused.current); }}><Text accessibilityRole="alert" style={styles.error}>{error}　再読み込み</Text></Pressable> : null}
     {!loading && !error && profile ? <>
       <View style={styles.profileCard}>
         <Text style={styles.eyebrow}>MY PROFILE</Text>
@@ -58,7 +80,7 @@ export default function AccountTab() {
         <Button title="プロフィールを編集" variant="outline" onPress={() => router.push('/account/profile' as Href)} />
       </View>
       <View style={styles.summary}>
-        <View style={styles.summaryCell}><Text style={styles.number}>{groupCount}</Text><Text style={styles.caption}>参加グループ</Text></View>
+        <Pressable accessibilityRole="button" accessibilityLabel="グループ数を再読み込み" disabled={groupCountLoading} onPress={() => { setGroupCountLoading(true); setGroupCount(null); setGroupCountError(null); void loadGroupCount(() => focused.current); }} style={styles.summaryCell}><Text style={styles.number}>{groupCountLoading ? "…" : groupCount ?? "—"}</Text><Text style={styles.caption}>参加グループ</Text>{groupCountError ? <Text style={styles.error}>{groupCountError}</Text> : null}</Pressable>
         <View style={styles.summaryCell}><Text style={styles.availability}>{isEffectivelyFree(profile.is_free, profile.free_until, now) ? '暇ON' : '暇OFF'}</Text><Text style={styles.caption}>現在のあなた</Text></View>
       </View>
       <Pressable accessibilityRole="button" style={styles.settingsCard} onPress={() => router.push('/account/settings' as Href)}>

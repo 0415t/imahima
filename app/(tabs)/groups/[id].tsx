@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { DesignTokens } from '@/constants/design-tokens';
 import { getGroup, getGroupMembers, type GroupDetails, type GroupMember } from '@/lib/groups-api';
 import { isEffectivelyFree } from '@/lib/home-state';
+import { getSharedOperationLock } from '@/lib/operation-lock';
 
 export default function GroupDetailScreen() {
   const router = useRouter();
@@ -42,6 +43,8 @@ export default function GroupDetailScreen() {
     const current = () => active() && requestGeneration.current === requestId;
     if (!id) { setError('グループが見つかりません。'); setLoading(false); return; }
     try {
+      await getSharedOperationLock(`group-rename:${id}`).waitUntilReleased();
+      if (!current()) return;
       const [details, result] = await Promise.all([getGroup(id), getGroupMembers(id)]);
       if (current()) {
         const clock = Date.now();

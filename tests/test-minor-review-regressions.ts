@@ -4,13 +4,16 @@ import { it } from 'node:test';
 import { loadSource } from './helpers/load-source';
 import type { ChatMessage } from '../lib/chat-state';
 import { createChatRequestState } from '../lib/chat-request-state';
+import { normalizeInviteCode } from '../lib/group-form-validation';
 import { createOperationLock, getSharedOperationLock } from '../lib/operation-lock';
 
 function createFocusedScreen(path: string, modules: Record<string, unknown>, globals: Record<string, unknown> = {}, routerOverrides: Record<string, unknown> = {}) {
   let cursor = 0;
   let callbackCursor = 0;
+  let effectCursor = 0;
   const states: unknown[] = [];
   const callbacks: { deps: unknown[]; value: unknown }[] = [];
+  const effects: { deps: unknown[]; cleanup?: () => void }[] = [];
   let focused: (() => (() => void) | undefined) | undefined;
   let cleanup: (() => void) | undefined;
   const react = {
@@ -26,20 +29,32 @@ function createFocusedScreen(path: string, modules: Record<string, unknown>, glo
       if (!old || old.deps.length !== deps.length || deps.some((dep, i) => !Object.is(dep, old.deps[i]))) callbacks[index] = { deps, value };
       return callbacks[index].value as T;
     },
+    useEffect(effect: () => void | (() => void), deps: unknown[] = []) {
+      const index = effectCursor++;
+      const old = effects[index];
+      if (!old || old.deps.length !== deps.length || deps.some((dep, i) => !Object.is(dep, old.deps[i]))) {
+        old?.cleanup?.();
+        const cleanup = effect();
+        effects[index] = { deps, cleanup: typeof cleanup === 'function' ? cleanup : undefined };
+      }
+    },
     createElement: (type: unknown, props: unknown, ...children: unknown[]) => ({ type, props, children }),
   };
   const screen = loadSource<{ default(): unknown }>(path, {
     ...modules,
+    '@/lib/availability-events': { subscribeAvailabilityChanged: () => () => {}, ...(modules['@/lib/availability-events'] as object | undefined) },
+    '@/lib/operation-lock': { getSharedOperationLock, ...(modules['@/lib/operation-lock'] as object | undefined) },
+    '@/lib/logout': { logoutFlow: { revision: () => 0 }, ...(modules['@/lib/logout'] as object | undefined) },
     react,
     'expo-router': { useRouter: () => ({ back() {}, push() {}, replace() {} }), useLocalSearchParams: () => ({ id: 'group-1' }), useFocusEffect(effect: () => (() => void) | undefined) {
       if (focused !== effect) { cleanup?.(); focused = effect; cleanup = effect(); }
     }, ...routerOverrides },
   }, { React: react, ...globals });
   return {
-    render() { cursor = 0; callbackCursor = 0; return screen.default(); },
+    render() { cursor = 0; callbackCursor = 0; effectCursor = 0; return screen.default(); },
     blur() { cleanup?.(); cleanup = undefined; focused = undefined; },
     refocus() { cursor = 0; callbackCursor = 0; screen.default(); },
-    unmount() { cleanup?.(); cleanup = undefined; focused = undefined; },
+    unmount() { cleanup?.(); cleanup = undefined; focused = undefined; effects.forEach(effect => effect.cleanup?.()); },
   };
 }
 
@@ -167,7 +182,7 @@ it('keeps account availability on until its finite deadline, then updates locall
     '@/components/ui/button': { Button: 'button' },
     '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', secondary: '#e3f5e9', text: '#203d36', muted: '#6b7c76', border: '#dfe7df', danger: '#b84949', dangerBackground: '#fff0ee' } } },
     '@/lib/account-api': { getAccountProfile: async () => ({ profile: { id: 'self', username: 'Me', is_free: true, free_until: new Date(now + 10_000).toISOString() }, email: 'me@example.test' }) },
-    '@/lib/groups-api': { listGroups: async () => [] },
+    '@/lib/groups-api': { countGroups: async () => 0 },
     '@/lib/home-state': { isEffectivelyFree: (isFree: boolean | null, until: string | null, clock: number) => Boolean(isFree && (until === null || Date.parse(until) > clock)) },
   }, { Date: FakeDate, setTimeout(callback: () => void) { callbacks.push(callback); return callbacks.length - 1; }, clearTimeout(id: number) { cleared.push(id); } });
   try {
@@ -187,11 +202,258 @@ it('does not schedule an account availability timer for unlimited time', async (
     '@/components/screen-layout': { ScreenLayout: 'screen-layout' }, '@/components/ui/button': { Button: 'button' },
     '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', secondary: '#e3f5e9', text: '#203d36', muted: '#6b7c76', border: '#dfe7df', danger: '#b84949', dangerBackground: '#fff0ee' } } },
     '@/lib/account-api': { getAccountProfile: async () => ({ profile: { id: 'self', username: 'Me', is_free: true, free_until: null }, email: 'me@example.test' }) },
-    '@/lib/groups-api': { listGroups: async () => [] },
+    '@/lib/groups-api': { countGroups: async () => 0 },
     '@/lib/home-state': { isEffectivelyFree: (isFree: boolean | null, until: string | null, clock: number) => Boolean(isFree && (until === null || Date.parse(until) > clock)) },
   }, { setTimeout(callback: () => void) { callbacks.push(callback); return callbacks.length - 1; }, clearTimeout() {} });
   try { screen.render(); await setImmediate(); screen.render(); assert.equal(callbacks.length, 0); }
   finally { screen.unmount(); }
+});
+
+it('does not expose a previous group invite code immediately after the route id changes', async () => {
+  let routeId = 'group-1';
+  let finishSecond!: (value: { invite_code: string }) => void;
+  const screen = createFocusedScreen('app/(tabs)/groups/[id]/invite.tsx', {
+    'react-native': { ActivityIndicator: 'spinner', Platform: { OS: 'web' }, Share: { share: async () => ({}) }, StyleSheet: { create: (value: unknown) => value }, Text: 'text', View: 'view' },
+    '@/components/screen-layout': { ScreenLayout: 'layout' }, '@/components/ui/button': { Button: 'button' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', secondary: '#e3f5e9', text: '#203d36', muted: '#6b7c76', danger: '#b84949', dangerBackground: '#fff0ee' } } },
+    '@/lib/groups-api': { getInviteCode: (id: string) => id === 'group-1' ? Promise.resolve({ invite_code: 'OLD123' }) : new Promise(resolve => { finishSecond = resolve; }) },
+    '@/lib/invite-sharing': { shareInviteMessage: async () => 'shared' },
+  }, {}, { useLocalSearchParams: () => ({ id: routeId }) });
+  try {
+    screen.render(); await setImmediate();
+    assert.match(JSON.stringify(screen.render()), /OLD123/);
+    routeId = 'group-2';
+    const switched = JSON.stringify(screen.render());
+    assert.doesNotMatch(switched, /OLD123/);
+    assert.match(switched, /spinner/);
+    finishSecond({ invite_code: 'NEW456' }); await setImmediate();
+    assert.match(JSON.stringify(screen.render()), /NEW456/);
+  } finally { screen.unmount(); }
+});
+
+it('ignores a previous group invite request that completes after the new group request', async () => {
+  let routeId = 'group-1';
+  let resolveFirst!: (value: { invite_code: string }) => void;
+  let resolveSecond!: (value: { invite_code: string }) => void;
+  const screen = createFocusedScreen('app/(tabs)/groups/[id]/invite.tsx', {
+    'react-native': { ActivityIndicator: 'spinner', Platform: { OS: 'web' }, Share: { share: async () => ({}) }, StyleSheet: { create: (value: unknown) => value }, Text: 'text', View: 'view' },
+    '@/components/screen-layout': { ScreenLayout: 'layout' }, '@/components/ui/button': { Button: 'button' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', secondary: '#e3f5e9', text: '#203d36', muted: '#6b7c76', border: '#dfe7df', danger: '#b84949', dangerBackground: '#fff0ee' } } },
+    '@/lib/groups-api': { getInviteCode: (id: string) => id === 'group-1' ? new Promise(resolve => { resolveFirst = resolve; }) : new Promise(resolve => { resolveSecond = resolve; }) },
+    '@/lib/invite-sharing': { shareInviteMessage: async () => 'shared' },
+  }, {}, { useLocalSearchParams: () => ({ id: routeId }) });
+  try {
+    screen.render();
+    routeId = 'group-2'; screen.render();
+    resolveSecond({ invite_code: 'NEW456' }); await setImmediate();
+    assert.match(JSON.stringify(screen.render()), /NEW456/);
+    resolveFirst({ invite_code: 'OLD123' }); await setImmediate();
+    const tree = JSON.stringify(screen.render());
+    assert.match(tree, /NEW456/);
+    assert.doesNotMatch(tree, /OLD123/);
+  } finally { screen.unmount(); }
+});
+
+it('keeps a share result scoped to its original group when navigation changes during sharing', async () => {
+  let routeId = 'group-1';
+  let finishShare!: (result: 'copied') => void;
+  const screen = createFocusedScreen('app/(tabs)/groups/[id]/invite.tsx', {
+    'react-native': { ActivityIndicator: 'spinner', Platform: { OS: 'web' }, Share: { share: async () => ({}) }, StyleSheet: { create: (value: unknown) => value }, Text: 'text', View: 'view' },
+    '@/components/screen-layout': { ScreenLayout: 'layout' }, '@/components/ui/button': { Button: 'button' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', secondary: '#e3f5e9', text: '#203d36', muted: '#6b7c76', border: '#dfe7df', danger: '#b84949', dangerBackground: '#fff0ee' } } },
+    '@/lib/groups-api': { getInviteCode: async (id: string) => ({ invite_code: id === 'group-1' ? 'OLD123' : 'NEW456' }) },
+    '@/lib/invite-sharing': { shareInviteMessage: () => new Promise(resolve => { finishShare = resolve; }) },
+  }, {}, { useLocalSearchParams: () => ({ id: routeId }) });
+  try {
+    screen.render(); await setImmediate();
+    const share = flatten(screen.render()).find(node => node.type === 'button' && typeof node.props?.onPress === 'function' && node.props?.disabled !== true);
+    assert.ok(share);
+    (share.props?.onPress as () => void)();
+    routeId = 'group-2'; screen.render(); await setImmediate();
+    finishShare('copied'); await setImmediate();
+    const tree = JSON.stringify(screen.render());
+    assert.match(tree, /NEW456/);
+    assert.doesNotMatch(tree, /OLD123/);
+    assert.equal(flatten(screen.render()).filter(node => node.props?.accessibilityRole === 'alert').length, 0);
+  } finally { screen.unmount(); }
+});
+
+it('preserves chat retry identity and a new draft across send completion races', async () => {
+  const attempts: { body: string; id: string; resolve(): void; reject(reason: Error): void }[] = [];
+  const screen = createFocusedScreen('app/(tabs)/groups/[id]/chat.tsx', {
+    'react-native': { ActivityIndicator: 'spinner', KeyboardAvoidingView: 'keyboard', Modal: 'modal', Platform: { OS: 'web' }, Pressable: 'pressable', ScrollView: 'scroll', StyleSheet: { create: (value: unknown) => value }, Text: 'text', TextInput: 'input', useWindowDimensions: () => ({ width: 400 }), View: 'view' },
+    'react-native-safe-area-context': { SafeAreaView: 'safe-area' }, '@/components/ui/button': { Button: 'button' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', secondary: '#e3f5e9', text: '#203d36', muted: '#6b7c76', border: '#dfe7df', surface: '#fff', danger: '#b84949', dangerBackground: '#fff0ee' } } },
+    '@/lib/chat-api': {
+      createClientMessageId: (() => { let value = 0; return () => `test-${++value}`; })(),
+      getChatHistory: async () => ({ sync_event_seq: '0', messages: [] }),
+      getChatUpdates: async () => ({ next_after_event_seq: '0', has_more: false, messages: [] }),
+      sendChatMessage: (_roomId: string, body: string, id: string) => new Promise<void>((resolve, reject) => { attempts.push({ body, id, resolve, reject }); }),
+      deleteChatMessage: async () => ({ message: null }),
+    },
+    '@/lib/chat-state': { formatMessageTime: () => '12:00', mergeMessageStates: (current: ChatMessage[], updates: ChatMessage[]) => [...current, ...updates] },
+    '@/lib/chat-request-state': { createChatRequestState },
+    '@/lib/groups-api': { getGroup: async () => ({ id: 'group-1', name: 'Group', is_creator: false }), getGroupMembers: async () => ({ members: [] }) },
+    '@/lib/logout': { logoutFlow: { canUseSession: async () => true } },
+    '@/lib/supabase': { supabase: { auth: { getSession: async () => ({ data: { session: { user: { id: 'self' } } }, error: null }) } } },
+  }, { setInterval() { return 1; }, clearInterval() {}, setTimeout() { return 1; }, clearTimeout() {} });
+  const settle = async () => { for (let i = 0; i < 5; i++) await setImmediate(); };
+  const changeDraft = (value: string) => {
+    const input = flatten(screen.render()).find(node => node.type === 'input');
+    assert.ok(input?.props?.onChangeText);
+    (input.props.onChangeText as (next: string) => void)(value);
+  };
+  const submit = () => {
+    const button = flatten(screen.render()).find(node => node.type === 'button' && typeof node.props?.onPress === 'function');
+    assert.ok(button?.props?.onPress);
+    (button.props.onPress as () => void)();
+  };
+  try {
+    screen.render(); await settle();
+
+    changeDraft('same body'); submit(); await settle();
+    assert.equal(attempts.length, 1);
+    attempts[0].reject(new Error('offline')); await settle();
+    submit(); await settle();
+    assert.equal(attempts[1].id, attempts[0].id, 'retrying the unchanged draft must retain its id');
+    attempts[1].reject(new Error('offline')); await settle();
+
+    changeDraft('edited body'); submit(); await settle();
+    assert.notEqual(attempts[2].id, attempts[1].id, 'an edited body must receive a new id');
+    attempts[2].reject(new Error('offline')); await settle();
+
+    changeDraft(''); changeDraft('edited body'); submit(); await settle();
+    assert.notEqual(attempts[3].id, attempts[2].id, 'clearing and composing the same text again must receive a new id');
+    attempts[3].resolve(); await settle();
+
+    changeDraft('pending body'); submit(); await settle();
+    changeDraft('new draft while sending');
+    attempts[4].resolve(); await settle();
+    const inputAfterOldSend = flatten(screen.render()).find(node => node.type === 'input');
+    assert.equal(inputAfterOldSend?.props?.value, 'new draft while sending', 'an older completion must not clear a newer draft');
+    submit(); await settle();
+    assert.notEqual(attempts[5].id, attempts[4].id);
+    attempts[5].resolve(); await settle();
+  } finally { screen.unmount(); }
+});
+
+it('waits for the shared group rename lock before loading group details', async () => {
+  const lock = getSharedOperationLock('group-rename:group-1');
+  assert.equal(lock.acquire(), true);
+  let detailsReads = 0;
+  const screen = createFocusedScreen('app/(tabs)/groups/[id].tsx', {
+    'react-native': { ActivityIndicator: 'spinner', Pressable: 'pressable', ScrollView: 'scroll', StyleSheet: { create: (value: unknown) => value, hairlineWidth: 1 }, Text: 'text', View: 'view' },
+    'react-native-safe-area-context': { SafeAreaView: 'safe-area' }, '@/components/ui/button': { Button: 'button' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', secondary: '#e3f5e9', text: '#203d36', muted: '#6b7c76', border: '#dfe7df', danger: '#b84949', dangerBackground: '#fff0ee' } } },
+    '@/lib/groups-api': { getGroup: async () => { detailsReads++; return { id: 'group-1', name: 'Renamed', is_creator: true }; }, getGroupMembers: async () => ({ members: [] }) },
+    '@/lib/operation-lock': { getSharedOperationLock }, '@/lib/home-state': { isEffectivelyFree: () => false },
+  }, { setTimeout() { return 1; }, clearTimeout() {} });
+  try {
+    screen.render(); await setImmediate();
+    assert.equal(detailsReads, 0);
+    lock.release(); await setImmediate(); await setImmediate();
+    assert.equal(detailsReads, 1);
+    assert.match(JSON.stringify(screen.render()), /Renamed/);
+  } finally { lock.release(); screen.unmount(); }
+});
+
+it('keeps account actions available when the separate group count request fails', async () => {
+  const screen = createFocusedScreen('app/(tabs)/account.tsx', {
+    'react-native': { ActivityIndicator: 'spinner', Pressable: 'pressable', StyleSheet: { create: (value: unknown) => value }, Text: 'text', View: 'view' },
+    '@/components/screen-layout': { ScreenLayout: 'layout' }, '@/components/ui/button': { Button: 'button' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', secondary: '#e3f5e9', text: '#203d36', muted: '#6b7c76', border: '#dfe7df', danger: '#b84949', dangerBackground: '#fff0ee' } } },
+    '@/lib/account-api': { getAccountProfile: async () => ({ profile: { id: 'self', username: 'Me', is_free: false, free_until: null }, email: 'me@example.test' }) },
+    '@/lib/groups-api': { countGroups: async () => { throw new Error('groups unavailable'); } },
+    '@/lib/home-state': { isEffectivelyFree: () => false },
+  });
+  try {
+    screen.render(); await setImmediate();
+    const nodes = flatten(screen.render());
+    assert.ok(nodes.some(node => node.type === 'button' && String(node.props?.title).includes('プロフィール')));
+    assert.ok(nodes.some(node => node.type === 'pressable' && JSON.stringify(node.children).includes('設定')));
+    assert.ok(nodes.some(node => node.type === 'text' && JSON.stringify(node.children).includes('取得できませんでした')));
+  } finally { screen.unmount(); }
+});
+
+it('does not publish a group count after the authentication revision changes before UI commit', async () => {
+  let revision = 1;
+  let finishCount!: (value: number) => void;
+  const screen = createFocusedScreen('app/(tabs)/account.tsx', {
+    'react-native': { ActivityIndicator: 'spinner', Pressable: 'pressable', StyleSheet: { create: (value: unknown) => value }, Text: 'text', View: 'view' },
+    'expo-router': { useRouter: () => ({ push() {} }) },
+    '@/components/screen-layout': { ScreenLayout: 'layout' }, '@/components/ui/button': { Button: 'button' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', secondary: '#e3f5e9', text: '#203d36', muted: '#6b7c76', border: '#dfe7df', danger: '#b84949', dangerBackground: '#fff0ee' } } },
+    '@/lib/account-api': { getAccountProfile: async () => ({ profile: { id: 'self', username: 'Me', is_free: false, free_until: null }, email: 'me@example.test' }) },
+    '@/lib/groups-api': { countGroups: () => new Promise(resolve => { finishCount = resolve; }) },
+    '@/lib/home-state': { isEffectivelyFree: () => false },
+    '@/lib/logout': { logoutFlow: { revision: () => revision } },
+  });
+  try {
+    screen.render(); await setImmediate();
+    finishCount(999);
+    revision++;
+    await setImmediate();
+    const tree = JSON.stringify(screen.render());
+    assert.doesNotMatch(tree, /999/, 'a count from the prior auth revision must never appear');
+  } finally { screen.unmount(); }
+});
+
+it('refreshes account availability on the shared event and unsubscribes on blur', async () => {
+  let listener: (() => void) | undefined;
+  let reads = 0;
+  const screen = createFocusedScreen('app/(tabs)/account.tsx', {
+    'react-native': { ActivityIndicator: 'spinner', Pressable: 'pressable', StyleSheet: { create: (value: unknown) => value }, Text: 'text', View: 'view' },
+    '@/components/screen-layout': { ScreenLayout: 'layout' }, '@/components/ui/button': { Button: 'button' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', secondary: '#e3f5e9', text: '#203d36', muted: '#6b7c76', border: '#dfe7df', danger: '#b84949', dangerBackground: '#fff0ee' } } },
+    '@/lib/account-api': { getAccountProfile: async () => ({ profile: { id: 'self', username: 'Me', is_free: ++reads > 1, free_until: null }, email: 'me@example.test' }) },
+    '@/lib/groups-api': { countGroups: async () => 0 }, '@/lib/home-state': { isEffectivelyFree: (isFree: boolean) => isFree },
+    '@/lib/availability-events': { subscribeAvailabilityChanged: (next: () => void) => { listener = next; return () => { listener = undefined; }; } },
+  });
+  try {
+    screen.render(); await setImmediate();
+    assert.match(JSON.stringify(screen.render()), /暇OFF/);
+    listener?.(); await setImmediate();
+    assert.match(JSON.stringify(screen.render()), /暇ON/);
+    screen.blur();
+    assert.equal(listener, undefined);
+  } finally { screen.unmount(); }
+});
+
+it('clears an account availability timer on blur before the expiry callback fires', async () => {
+  const cleared: unknown[] = [];
+  const screen = createFocusedScreen('app/(tabs)/account.tsx', {
+    'react-native': { ActivityIndicator: 'spinner', Pressable: 'pressable', StyleSheet: { create: (value: unknown) => value }, Text: 'text', View: 'view' },
+    '@/components/screen-layout': { ScreenLayout: 'layout' }, '@/components/ui/button': { Button: 'button' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', secondary: '#e3f5e9', text: '#203d36', muted: '#6b7c76', border: '#dfe7df', danger: '#b84949', dangerBackground: '#fff0ee' } } },
+    '@/lib/account-api': { getAccountProfile: async () => ({ profile: { id: 'self', username: 'Me', is_free: true, free_until: new Date(Date.now() + 60_000).toISOString() }, email: 'me@example.test' }) },
+    '@/lib/groups-api': { countGroups: async () => 0 }, '@/lib/home-state': { isEffectivelyFree: () => true },
+  }, { setTimeout() { return 42; }, clearTimeout(id: unknown) { cleared.push(id); } });
+  screen.render(); await setImmediate(); screen.blur();
+  assert.deepEqual(cleared, [42]);
+  screen.unmount();
+});
+
+it('disables profile name editing while the profile save is in flight', async () => {
+  let complete!: () => void;
+  const pending = new Promise<void>(resolve => { complete = resolve; });
+  const screen = createFocusedScreen('app/(tabs)/account/profile.tsx', {
+    'react-native': { ActivityIndicator: 'spinner', Pressable: 'pressable', StyleSheet: { create: (value: unknown) => value }, Text: 'text' },
+    '@/components/screen-layout': { ScreenLayout: 'layout' }, '@/components/ui/button': { Button: 'button' }, '@/components/ui/text-field': { TextField: 'text-field' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', text: '#203d36', muted: '#6b7c76', danger: '#b84949', dangerBackground: '#fff0ee' } } },
+    '@/lib/account-api': { getAccountProfile: async () => ({ profile: { username: 'Me' } }), updateDisplayName: async () => pending },
+    '@/lib/display-name': { normalizeDisplayName: (value: string) => value }, '@/lib/operation-lock': { getSharedOperationLock },
+    '@/lib/logout': { logoutFlow: { revision: () => 1 } },
+  }, {}, { useRouter: () => ({ back() {}, replace() {} }) });
+  try {
+    screen.render(); await setImmediate(); await setImmediate();
+    let field = flatten(screen.render()).find(node => node.type === 'text-field');
+    assert.ok(field?.props?.onChangeText);
+    (field.props.onChangeText as (value: string) => void)('Updated');
+    field = flatten(screen.render()).find(node => node.type === 'text-field');
+    (field?.props?.onSubmitEditing as () => void)();
+    field = flatten(screen.render()).find(node => node.type === 'text-field');
+    assert.equal(field?.props?.editable, false);
+  } finally { complete!(); screen.unmount(); }
 });
 
 it('does not uppercase case-sensitive invite codes in the join field', () => {
@@ -221,21 +483,26 @@ it('synchronously blocks duplicate group joins from button and keyboard and rele
     '@/components/screen-layout': { ScreenLayout: 'layout' }, '@/components/ui/button': { Button: 'button' }, '@/components/ui/text-field': { TextField: 'text-field' },
     '@/constants/design-tokens': { DesignTokens: { colors: { text: '#203d36', muted: '#6b7c76', danger: '#b84949', dangerBackground: '#fff0ee' } } },
     '@/lib/groups-api': { joinGroup: () => { joins++; return pending; } },
-    '@/lib/group-form-validation': { normalizeInviteCode: (value: string) => value },
+    '@/lib/group-form-validation': { normalizeInviteCode },
     '@/lib/operation-lock': { createOperationLock },
   });
   try {
     const initial = flatten(screen.render());
-    const submit = initial.find(node => node.type === 'button' && typeof node.props?.onPress === 'function');
     const field = initial.find(node => node.type === 'text-field');
-    assert.ok(submit?.props?.onPress); assert.ok(field?.props?.onSubmitEditing);
+    assert.ok(field?.props?.onChangeText);
+    (field.props.onChangeText as (value: string) => void)('Ab12CD');
+    const entered = flatten(screen.render());
+    const submit = entered.find(node => node.type === 'button' && typeof node.props?.onPress === 'function');
+    const enteredField = entered.find(node => node.type === 'text-field');
+    assert.ok(submit?.props?.onPress); assert.ok(enteredField?.props?.onSubmitEditing);
     (submit.props.onPress as () => void)();
-    (field.props.onSubmitEditing as () => void)();
+    (enteredField.props.onSubmitEditing as () => void)();
     assert.equal(joins, 1, 'all entry points must share the synchronous lock');
     const during = flatten(screen.render()).find(node => node.type === 'text-field');
     assert.equal(during?.props?.editable, false);
     finishJoin({ group: { id: 'id', name: 'Group' } }); await setImmediate();
-    (flatten(screen.render()).find(node => node.type === 'text-field')?.props?.onSubmitEditing as () => void)();
+    const afterCompletion = flatten(screen.render()).find(node => node.type === 'text-field');
+    (afterCompletion?.props?.onSubmitEditing as () => void)();
     assert.equal(joins, 2, 'the lock is released after the request settles');
   } finally { screen.unmount(); }
 });
@@ -558,6 +825,9 @@ it('keeps a newer chat history loading when an older request settles, then clear
     (confirm.props?.onPress as () => void)();
     await setImmediate(); await setImmediate();
     assert.doesNotMatch(render(), /spinner/, 'delete invalidation must leave no orphaned history spinner');
+    resolveThird({ sync_event_seq: '10', messages: [original] });
+    await setImmediate();
+    assert.match(render(), /このメッセージは削除されました/);
+    assert.doesNotMatch(render(), /hello/);
   } finally { cleanup?.(); }
-  resolveThird({ sync_event_seq: '10', messages: [original] });
 });

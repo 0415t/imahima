@@ -471,6 +471,33 @@ test('preview switches keep independent values', () => {
   assert.equal(chat.props.value, false);
 });
 
+test('tab navigation uses history so nested tab routes can return to their originating list', () => {
+  const layout = loadModule('app/(tabs)/_layout.tsx', {
+    'expo-router': { Redirect: 'redirect', Tabs: 'tabs' },
+    'react-native': { Platform: { OS: 'web' } },
+    '@/components/navigation/bottom-navigation': { BottomNavigation: 'bottom-navigation' },
+    '@/lib/entry-auth': { useEntryAuth: () => ({ protectedGate: null, signedIn: true }) },
+  });
+  const tree = layout.default();
+  assert.equal(tree.type, 'tabs');
+  assert.equal(tree.props.backBehavior, 'history');
+});
+
+test('shared screen scroll view keeps the first keyboard tap for buttons', () => {
+  const screen = loadModule('components/screen-layout.tsx', {
+    'react-native': { ScrollView: 'scroll', StyleSheet: { create: value => value }, Text: 'text', View: 'view' },
+    'react-native-safe-area-context': { SafeAreaView: 'safe-area' },
+    '@/constants/design-tokens': { DesignTokens: { colors: { surface: '#fff' }, spacing: { page: 16 } } },
+  });
+  const find = node => {
+    if (!node || typeof node !== 'object') return undefined;
+    if (node.type === 'scroll') return node;
+    for (const child of node.children ?? []) { const found = find(child); if (found) return found; }
+  };
+  const scroll = find(screen.ScreenLayout({ title: 'test' }));
+  assert.equal(scroll.props.keyboardShouldPersistTaps, 'handled');
+});
+
 test('loading button retains a title-based accessibility label and honors overrides', () => {
   const Button = loadButton();
   const defaultLabel = Button({ title: 'Continue', loading: true });
