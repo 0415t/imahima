@@ -28,6 +28,11 @@ function rawReport(checks: unknown[] = healthyChecks, status = 'key-loss', reaso
   return { status, reason, checks };
 }
 
+test('iOS Application Support folder is mutable when setting backup metadata', () => {
+  const source = readFileSync('modules/device-key/ios/DeviceKeyModule.swift', 'utf8');
+  assert.match(source, /^\s*var folder = support\.appendingPathComponent\("imahima-device-key", isDirectory: true\)$/m);
+  assert.match(source, /try folder\.setResourceValues\(values\)/);
+});
 test('device key diagnostics return a fixed ordered report without identifiers or native error text', () => {
   const report = normalizeDeviceKeyDiagnostic(rawReport([
     ...healthyChecks.slice(0, 4),
