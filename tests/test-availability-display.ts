@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
 import { it } from 'node:test';
 import { loadSource } from './helpers/load-source';
+import { getStartupDiagnosticCode, tagStartupDiagnostic } from '../lib/startup-diagnostics';
 import { formatRemaining, isEffectivelyFree } from '../lib/home-state';
 
 function findTimerText(rendered: string): string | undefined {
@@ -674,10 +675,10 @@ for (const outcome of ['success', 'failure'] as const) {
 
 
 function startupLayout(failure: 'throw' | 'error', initialEvent = false, platform = 'android', signedIn = true,
-  options: { noConfig?: boolean; logoutError?: boolean; deferRead?: boolean } = {}) {
+  options: { noConfig?: boolean; logoutError?: boolean; deferRead?: boolean; authReadFailure?: boolean; availability?: 'ready' | 'logout-pending' | 'read-failed'; availabilityDiagnostic?: string; prepareFailure?: Error } = {}) {
   type TestSession = { user: { id: string }; access_token: string };
   let authListener: ((event: string, session: TestSession | null) => void) | undefined;
-  let cursor = 0, reads = 0, failed = true, prepared = 0, logoutRetries = 0;
+  let cursor = 0, reads = 0, failed = options.authReadFailure ?? true, prepared = 0, logoutRetries = 0;
   let resolveRead: (() => void) | undefined;
   const pendingRead = options.deferRead ? new Promise<void>(resolve => { resolveRead = resolve; }) : undefined;
   const states: unknown[] = [], effects: { deps: unknown[]; cleanup?: () => void }[] = [];
@@ -714,10 +715,12 @@ function startupLayout(failure: 'throw' | 'error', initialEvent = false, platfor
     '@/lib/notification-task': { handleFreeEndAction: async () => null },
     '@/lib/session-identity': { jwtSessionId: () => 'session' },
     '@/lib/push-notifications': { registerNotificationCategories: async () => {}, registerForPushNotificationsAsync: async () => null },
+    '@/lib/startup-diagnostics': { getStartupDiagnosticCode },
     '@/lib/logout': { logoutFlow: { subscribe() {}, isBlocked: () => Boolean(options.logoutError),
       getError: () => options.logoutError ? Error('Logout failed') : null,
-      revision: () => 0, isAuthenticating: () => false, sessionAvailability: async () => 'ready',
-      prepareSession: async () => { prepared++; }, signOut: () => { logoutRetries++; } } },
+      revision: () => 0, isAuthenticating: () => false, sessionAvailability: async () => options.availability ?? 'ready',
+      getSessionAvailabilityDiagnostic: () => options.availabilityDiagnostic,
+      prepareSession: async () => { prepared++; if (options.prepareFailure) throw options.prepareFailure; }, signOut: () => { logoutRetries++; } } },
     '@/lib/supabase': { hasSupabaseConfig: !options.noConfig, supabase: options.noConfig ? null : { auth: {
       onAuthStateChange: (callback: typeof authListener) => {
         authListener = callback;
@@ -1000,3 +1003,59 @@ for (const state of [
     assert.equal(retries, 'retry' in state ? 1 : 0);
   });
 }
+
+it('shows AUTH_SESSION_READ_FAILED for Auth storage failures without exposing the error', async () => {
+  const screen = startupLayout('throw', false, 'ios', true, { authReadFailure: true });
+  try {
+    const rendered = await screen.render();
+    assert.match(rendered, /AUTH_SESSION_READ_FAILED/);
+    assert.doesNotMatch(rendered, /Auth storage unavailable|access_token|user@example/);
+  } finally { screen.close(); }
+});
+
+for (const platform of ['ios', 'android']) {
+  it(`${platform} sends a new signed-out installation with no device id to sign-in`, async () => {
+    const screen = startupLayout('error', false, platform, false, { authReadFailure: false, availability: 'ready' });
+    try {
+      const rendered = await screen.render();
+      assert.match(rendered, /"initialRouteName":"sign-in"/);
+      assert.doesNotMatch(rendered, /AUTH_SESSION_READ_FAILED|STARTUP_FAILURE_UNCLASSIFIED/);
+      assert.equal(screen.prepared, 0);
+    } finally { screen.close(); }
+  });
+}
+
+for (const code of ['MANAGED_RECORD_READ_FAILED', 'MANAGED_STATE_INVALID', 'NATIVE_DEVICE_ID_READ_FAILED',
+  'NATIVE_DEVICE_ID_INVALID', 'DEVICE_KEY_UNAVAILABLE', 'RECOVERY_API_CONFIGURATION_INVALID',
+  'RECOVERY_API_REQUEST_FAILED', 'STARTUP_FAILURE_UNCLASSIFIED']) {
+  it(`shows only ${code} when the managed startup stage fails`, async () => {
+    const screen = startupLayout('error', false, 'ios', true, {
+      authReadFailure: false, availability: 'read-failed', availabilityDiagnostic: code,
+    });
+    try {
+      const rendered = await screen.render();
+      assert.match(rendered, new RegExp(code));
+      assert.doesNotMatch(rendered, /access_token|user@example|private request fixture|private native fixture/);
+      assert.doesNotMatch(rendered, /spinner|protected/);
+    } finally { screen.close(); }
+  });
+}
+
+it('shows the classified prepareSession error or a fixed unclassified fallback', async () => {
+  const secret = tagStartupDiagnostic(new Error('access_token=private-fixture user@example.test'), 'DEVICE_KEY_UNAVAILABLE');
+  const screen = startupLayout('error', false, 'android', true, { authReadFailure: false, prepareFailure: secret });
+  try {
+    const rendered = await screen.render();
+    assert.match(rendered, /DEVICE_KEY_UNAVAILABLE/);
+    assert.doesNotMatch(rendered, /access_token|user@example|private-fixture/);
+  } finally { screen.close(); }
+
+  const unknown = startupLayout('error', false, 'android', true, {
+    authReadFailure: false, prepareFailure: new Error('access_token=unknown user@example.test'),
+  });
+  try {
+    const rendered = await unknown.render();
+    assert.match(rendered, /STARTUP_FAILURE_UNCLASSIFIED/);
+    assert.doesNotMatch(rendered, /access_token|user@example/);
+  } finally { unknown.close(); }
+});

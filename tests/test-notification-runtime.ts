@@ -75,6 +75,7 @@ for (const timing of ['simultaneous', 'after-completion', 'timer-limit', 'timer-
       },
       'expo-router': { Stack: { Protected: 'protected' } }, 'expo-status-bar': {}, react,
       '@/lib/entry-auth': { EntryAuthContext: { Provider: 'entry-auth' } },
+      '@/lib/startup-diagnostics': { getStartupDiagnosticCode: () => undefined },
       'react-native': { Platform: { OS: 'ios' }, StyleSheet: { create: (value: unknown) => value },
         Alert: { alert(_title: string, message: string) {
           alerts.push(message);
@@ -137,6 +138,7 @@ it('keeps sign-in mounted and gates authenticated screens until preparation succ
     const root = loadSource<{ default(): void }>('app/_layout.tsx', {
       react, 'expo-router': { Stack }, 'expo-notifications': {}, 'expo-status-bar': {},
       '@/lib/entry-auth': { EntryAuthContext: { Provider: 'entry-auth' } },
+      '@/lib/startup-diagnostics': { getStartupDiagnosticCode: () => undefined },
       'react-native': { Platform: { OS: 'ios' }, StyleSheet: { create: (value: unknown) => value } }, 'react-native-reanimated': {},
       '@/lib/push-notifications': {}, '@/lib/supabase': { supabase: {} }, '@/lib/notification-task': {},
       '@/lib/session-identity': { jwtSessionId: () => 'test-session' },

@@ -1,5 +1,6 @@
 import { jwtSessionId } from './session-identity';
 import type { LogoutSession } from './logout-flow';
+import { tagStartupDiagnostic, type StartupDiagnosticCode } from './startup-diagnostics';
 
 type Storage = { getItem(key: string): Promise<string | null>; setItem(key: string, value: string): Promise<void>;
     removeItem(key: string): Promise<void> };
@@ -72,15 +73,26 @@ export function createManagedLogout(options: {
     const cleanKey = prefix + ':device-v2-clean';
     const put = (key: string, value: object) => storage.setItem(key, JSON.stringify(value));
     let rejectedRegistration: { operationId: string; previous: Binding } | undefined;
+    let startupDiagnostic: StartupDiagnosticCode | undefined;
 
     async function availability() {
-        const [journal, intent, binding, request] = await Promise.all([
-            storage.getItem(journalKey), storage.getItem(intentKey), storage.getItem(bindingKey), storage.getItem(requestKey),
-        ]);
+        startupDiagnostic = undefined;
+        let journal: string | null, intent: string | null, binding: string | null, request: string | null;
+        try {
+            [journal, intent, binding, request] = await Promise.all([
+                storage.getItem(journalKey), storage.getItem(intentKey), storage.getItem(bindingKey), storage.getItem(requestKey),
+            ]);
+        } catch (error: unknown) {
+            startupDiagnostic = 'MANAGED_RECORD_READ_FAILED';
+            throw tagStartupDiagnostic(error, startupDiagnostic);
+        }
         if (journal !== null || intent !== null || request !== null) return 'logout-pending' as const;
         if (binding !== null) {
             let record: Binding;
-            try { record = readBinding(binding); } catch { return 'logout-pending' as const; }
+            try { record = readBinding(binding); } catch {
+                startupDiagnostic = 'MANAGED_STATE_INVALID';
+                return 'logout-pending' as const;
+            }
             const session = await options.session();
             if (!session || !owns(session, record)) return 'logout-pending' as const;
             if (await api.identity(false) !== record.installationId) return 'logout-pending' as const;
@@ -340,5 +352,6 @@ export function createManagedLogout(options: {
         await storage.removeItem(journalKey);
     }
 
-    return { save, finish, requestLogout, availability, initialize, prepareAuthentication, notificationReady };
+    return { save, finish, requestLogout, availability, initialize, prepareAuthentication, notificationReady,
+        startupDiagnostic: () => startupDiagnostic };
 }

@@ -5,6 +5,7 @@ import type { LogoutSession } from './logout-flow';
 import type { ManagedDeviceApi } from './managed-logout';
 import { jwtSessionId } from './session-identity';
 import { normalizeApiBase } from './api-base';
+import { tagStartupDiagnostic } from './startup-diagnostics';
 
 // The same dependency-free CommonJS policy is consumed by app.config at build time.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -45,9 +46,10 @@ export function createDeviceRecoveryApi(apiUrl: string | undefined, supabaseUrl:
     let enrolled: string | undefined;
     function endpoint() {
         if (!apiUrl || !environment || !isAllowedMobileApi(apiUrl, environment)) {
-            throw new Error('Secure device recovery API required');
+            throw tagStartupDiagnostic(new Error('Secure device recovery API required'), 'RECOVERY_API_CONFIGURATION_INVALID');
         }
-        return new URL(normalizeApiBase(apiUrl)!);
+        try { return new URL(normalizeApiBase(apiUrl)!); }
+        catch (error: unknown) { throw tagStartupDiagnostic(error, 'RECOVERY_API_CONFIGURATION_INVALID'); }
     }
     async function post(action: string, body: Record<string, unknown>, accessToken?: string) {
         const base = endpoint();
@@ -63,6 +65,8 @@ export function createDeviceRecoveryApi(apiUrl: string | undefined, supabaseUrl:
                 && (await response.json())?.registrationOutcome === 'rejected') return { rejected: true };
             if (response.status !== 200) throw new Error('Device recovery request failed');
             return await response.json();
+        } catch (error: unknown) {
+            throw tagStartupDiagnostic(error, 'RECOVERY_API_REQUEST_FAILED');
         } finally { clearTimeout(timer); }
     }
 
@@ -81,12 +85,16 @@ export function createDeviceRecoveryApi(apiUrl: string | undefined, supabaseUrl:
             if (response.status !== 200 || !Number.isFinite(timestamp) || timestamp <= 0
                 || (age !== null && age !== '0')) throw new Error('Fresh server time unavailable');
             return String(Math.floor(timestamp / 1_000));
+        } catch (error: unknown) {
+            throw tagStartupDiagnostic(error, 'RECOVERY_API_REQUEST_FAILED');
         } finally { clearTimeout(timer); }
     }
 
     async function signDevice(request: DeviceProofRequest) {
-        const result = await (await import('../modules/device-key')).signDeviceProof(request);
-        if (result.status !== 'ready') throw new Error('Device signing unavailable');
+        let result;
+        try { result = await (await import('../modules/device-key')).signDeviceProof(request); }
+        catch (error: unknown) { throw tagStartupDiagnostic(error, 'DEVICE_KEY_UNAVAILABLE'); }
+        if (result.status !== 'ready') throw tagStartupDiagnostic(new Error('Device signing unavailable'), 'DEVICE_KEY_UNAVAILABLE');
         return result.signature;
     }
 
@@ -127,25 +135,39 @@ export function createDeviceRecoveryApi(apiUrl: string | undefined, supabaseUrl:
     }
 
     return {
-        validateConfiguration() { endpoint(); issuer(); },
+        validateConfiguration() {
+            try { endpoint(); issuer(); }
+            catch (error: unknown) { throw tagStartupDiagnostic(error, 'RECOVERY_API_CONFIGURATION_INVALID'); }
+        },
         async identity(create) {
-            if (!apiUrl || !supabaseUrl) throw new Error('Device recovery API is not configured');
+            if (!apiUrl || !supabaseUrl) throw tagStartupDiagnostic(new Error('Device recovery API is not configured'), 'RECOVERY_API_CONFIGURATION_INVALID');
             if (Platform.OS !== 'ios' && Platform.OS !== 'android') return null;
             const native = await import('../modules/device-key');
             if (!native.supportsLogoutRecoverySigning()) return null;
-            let result = await native.getIdentity();
-            if (create && (result.status === 'uninitialized' || result.status === 'initializing')) result = await native.createInstallation();
+            let result;
+            try { result = await native.getIdentity(); }
+            catch (error: unknown) { throw tagStartupDiagnostic(error, 'NATIVE_DEVICE_ID_READ_FAILED'); }
+            if (create && (result.status === 'uninitialized' || result.status === 'initializing')) {
+                try { result = await native.createInstallation(); }
+                catch (error: unknown) { throw tagStartupDiagnostic(error, 'NATIVE_DEVICE_ID_READ_FAILED'); }
+            }
             if (result.status === 'unsupported' || (!create && (result.status === 'uninitialized' || result.status === 'initializing'))) return null;
-            if (result.status !== 'ready') throw new Error('Managed device key unavailable');
+            if (result.status !== 'ready') throw tagStartupDiagnostic(new Error('Managed device key unavailable'), 'DEVICE_KEY_UNAVAILABLE');
+            if (typeof result.installationId !== 'string' || !uuidPattern.test(result.installationId)) {
+                throw tagStartupDiagnostic(new Error('Managed device identity invalid'), 'NATIVE_DEVICE_ID_INVALID');
+            }
             return result.installationId;
         },
         operationId: () => uuid.v4(),
         async ensureInstallation(session, installationId) {
             if (enrolled !== installationId) {
                 const native = await import('../modules/device-key');
-                const identity = await native.getIdentity();
+                let identity;
+                try { identity = await native.getIdentity(); }
+                catch (error: unknown) { throw tagStartupDiagnostic(error, 'NATIVE_DEVICE_ID_READ_FAILED'); }
                 const sessionId = jwtSessionId(session.access_token);
-                if (!sessionId || identity.status !== 'ready' || identity.installationId !== installationId) throw new Error('Device identity changed');
+                if (identity.status !== 'ready') throw tagStartupDiagnostic(new Error('Device key unavailable'), 'DEVICE_KEY_UNAVAILABLE');
+                if (!sessionId || identity.installationId !== installationId) throw tagStartupDiagnostic(new Error('Device identity changed'), 'NATIVE_DEVICE_ID_INVALID');
                 const issued = await post('enrollment-challenge', { installationId, publicKey: identity.publicKey }, session.access_token);
                 const nonce = checkedNonce(issued?.nonce);
                 const signature = await signDevice({ issuer: issuer(), action: 'enroll-installation', nonce, userId: session.user.id, sessionId });
