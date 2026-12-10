@@ -195,6 +195,7 @@ export default function RootLayout() {
       {startupDiagnosticCode ? <ThemedText>診断コード: {startupDiagnosticCode}</ThemedText> : null}
       {startupDiagnosticReport ? <ThemedView>
         <ThemedText>device diagnostics ({startupDiagnosticReport.phase})</ThemedText>
+        <ThemedText>native identity: {startupDiagnosticReport.nativeStatus} ({startupDiagnosticReport.nativeCode})</ThemedText>
         {startupDiagnosticReport.checks.map(check => <ThemedText key={check.name}>
           {check.name}: {check.status} ({check.code})
         </ThemedText>)}
@@ -207,6 +208,7 @@ export default function RootLayout() {
       <ThemedText>診断コード: {startupDiagnosticCode ?? 'STARTUP_FAILURE_UNCLASSIFIED'}</ThemedText>
       {startupDiagnosticReport ? <ThemedView>
         <ThemedText>device diagnostics ({startupDiagnosticReport.phase})</ThemedText>
+        <ThemedText>native identity: {startupDiagnosticReport.nativeStatus} ({startupDiagnosticReport.nativeCode})</ThemedText>
         {startupDiagnosticReport.checks.map(check => <ThemedText key={check.name}>
           {check.name}: {check.status} ({check.code})
         </ThemedText>)}

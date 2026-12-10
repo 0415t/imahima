@@ -61,6 +61,60 @@ test('a failed Application Support check prevents dependent reads and reports NO
   assert.deepEqual(report.checks.slice(2).map(check => check.status), ['NOT_CHECKED', 'NOT_CHECKED', 'NOT_CHECKED', 'NOT_CHECKED', 'NOT_CHECKED']);
 });
 
+test('a missing or inaccessible identity directory is not misreported as two absent files', () => {
+  for (const code of ['APP_SUPPORT_DIRECTORY_MISSING', 'APP_SUPPORT_DIRECTORY_ACCESS_DENIED', 'APP_SUPPORT_DIRECTORY_IO_ERROR']) {
+    const report = normalizeDeviceKeyDiagnostic(rawReport([
+      healthyChecks[0]!,
+      { name: 'application-support', status: 'FAILED', code },
+      { name: 'identity-marker', status: 'OK', code: 'IDENTITY_MARKER_ABSENT' },
+      { name: 'identity-record', status: 'OK', code: 'IDENTITY_RECORD_ABSENT' },
+      { name: 'record-validation', status: 'OK', code: 'IDENTITY_UNINITIALIZED' },
+      { name: 'keychain-lookup', status: 'NOT_APPLICABLE', code: 'DIAGNOSTIC_NOT_APPLICABLE' },
+      { name: 'key-inspection', status: 'NOT_APPLICABLE', code: 'DIAGNOSTIC_NOT_APPLICABLE' },
+    ]), 'startup');
+    assert.equal(report.checks[1]?.status, 'FAILED');
+    assert.equal(report.checks[1]?.code, code);
+    assert.deepEqual(report.checks.slice(2).map(check => check.status), [
+      'NOT_CHECKED', 'NOT_CHECKED', 'NOT_CHECKED', 'NOT_CHECKED', 'NOT_CHECKED',
+    ]);
+  }
+});
+
+test('file reads distinguish absence, access denial, and generic I/O without leaking OS errors', () => {
+  const report = normalizeDeviceKeyDiagnostic(rawReport([
+    healthyChecks[0]!, healthyChecks[1]!,
+    { name: 'identity-marker', status: 'FAILED', code: 'IDENTITY_MARKER_ACCESS_DENIED', error: 'secret path' },
+    { name: 'identity-record', status: 'FAILED', code: 'IDENTITY_RECORD_IO_ERROR', error: 'private path' },
+  ]), 'startup');
+  assert.equal(report.checks[2]?.code, 'IDENTITY_MARKER_ACCESS_DENIED');
+  assert.equal(report.checks[3]?.code, 'IDENTITY_RECORD_IO_ERROR');
+  assert.ok(report.checks.slice(5).every(check => check.status === 'NOT_CHECKED'));
+  assert.doesNotMatch(JSON.stringify(report), /secret path|private path|error/);
+});
+
+test('Keychain access and key attribute inspection have distinct fixed diagnostic codes', () => {
+  const report = normalizeDeviceKeyDiagnostic(rawReport([
+    healthyChecks[0]!, healthyChecks[1]!,
+    { name: 'identity-marker', status: 'OK', code: 'IDENTITY_MARKER_PRESENT' },
+    { name: 'identity-record', status: 'OK', code: 'IDENTITY_RECORD_PRESENT' },
+    { name: 'record-validation', status: 'OK', code: 'IDENTITY_RECORD_VALID' },
+    { name: 'keychain-lookup', status: 'FAILED', code: 'KEYCHAIN_ACCESS_DENIED' },
+    { name: 'key-inspection', status: 'NOT_CHECKED', code: 'DIAGNOSTIC_NOT_CHECKED' },
+  ]), 'startup');
+  assert.equal(report.checks[5]?.code, 'KEYCHAIN_ACCESS_DENIED');
+  assert.equal(report.checks[6]?.status, 'NOT_CHECKED');
+
+  const keyInspection = normalizeDeviceKeyDiagnostic(rawReport([
+    ...healthyChecks.slice(0, 2),
+    { name: 'identity-marker', status: 'OK', code: 'IDENTITY_MARKER_PRESENT' },
+    { name: 'identity-record', status: 'OK', code: 'IDENTITY_RECORD_PRESENT' },
+    { name: 'record-validation', status: 'OK', code: 'IDENTITY_RECORD_VALID' },
+    { name: 'keychain-lookup', status: 'OK', code: 'KEYCHAIN_KEY_FOUND' },
+    { name: 'key-inspection', status: 'FAILED', code: 'DEVICE_KEY_ATTRIBUTES_UNAVAILABLE' },
+  ]), 'startup');
+  assert.equal(keyInspection.checks[6]?.code, 'DEVICE_KEY_ATTRIBUTES_UNAVAILABLE');
+});
+
 test('an independent Secure Enclave failure does not suppress safe file and Keychain checks', () => {
   const report = normalizeDeviceKeyDiagnostic(rawReport([
     { name: 'secure-enclave', status: 'FAILED', code: 'SECURE_ENCLAVE_UNAVAILABLE' },
@@ -110,11 +164,43 @@ test('iOS native diagnosis reads checks in dependency order without key or stora
   assert.match(source, /diagnosticsQueue\.sync\s*\{\s*Store\.diagnose\(\)\s*\}/);
   assert.ok(body.includes('SecureEnclave.isAvailable'));
   assert.ok(body.indexOf('name: "application-support"') < body.indexOf('name: "identity-marker"'));
+  assert.ok(body.indexOf('validateExistingDirectory(folder)') < body.indexOf('name: "identity-marker"'));
   assert.ok(body.indexOf('name: "identity-marker"') < body.indexOf('name: "identity-record"'));
   assert.ok(body.indexOf('name: "identity-record"') < body.indexOf('name: "record-validation"'));
   assert.ok(body.indexOf('name: "record-validation"') < body.indexOf('name: "keychain-lookup"'));
   assert.ok(body.indexOf('name: "keychain-lookup"') < body.indexOf('name: "key-inspection"'));
   assert.doesNotMatch(body, /createInstallation|createDirectory|setResourceValues|\.write\(|generate\(|SecItemAdd|SecItemDelete|SecKeyCreateSignature/);
+  assert.match(source, /code: \.identityStorageDirectoryAccessible/);
+  assert.match(source, /contentsOfDirectory\(atPath: folder\.path\)/);
+  const directoryCheck = source.slice(source.indexOf('private static func validateExistingDirectory'), source.indexOf('private func readBytes'));
+  assert.doesNotMatch(directoryCheck, /createDirectory|setResourceValues|\.write\(|SecItemAdd|SecItemDelete|SecKeyCreateSignature/);
+});
+
+test('iOS native reads classify Cocoa and POSIX errors using fixed codes only', () => {
+  const source = readFileSync('modules/device-key/ios/DeviceKeyModule.swift', 'utf8')
+    + readFileSync('modules/device-key/ios/DeviceProof.swift', 'utf8');
+  assert.match(source, /CocoaError\.fileReadNoSuchFile/);
+  assert.match(source, /CocoaError\.fileReadNoPermission/);
+  assert.match(source, /NSPOSIXErrorDomain/);
+  assert.match(source, /ENOENT/);
+  assert.match(source, /ENOTDIR/);
+  assert.match(source, /EACCES/);
+  assert.match(source, /EPERM/);
+  assert.match(source, /errSecInteractionNotAllowed/);
+  assert.match(source, /errSecAuthFailed/);
+  assert.match(source, /errSecNotAvailable/);
+  assert.match(source, /SecKeyCopyAttributes\(key\)/);
+  assert.match(source, /IDENTITY_MARKER_ACCESS_DENIED/);
+  assert.match(source, /IDENTITY_RECORD_IO_ERROR/);
+  assert.doesNotMatch(source, /localizedDescription|String\(describing:\s*error\)/);
+});
+
+test('startup and sign-in diagnostic screens show the fixed native status and code', () => {
+  for (const path of ['app/_layout.tsx', 'app/sign-in.tsx']) {
+    const source = readFileSync(path, 'utf8');
+    assert.match(source, /nativeStatus/);
+    assert.match(source, /nativeCode/);
+  }
 });
 
 test('missing, malformed, or secret native fields become fixed NOT_CHECKED diagnostics', () => {

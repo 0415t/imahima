@@ -128,6 +128,7 @@ export default function SignInScreen() {
               {diagnosticCode ? <Text>診断コード: {diagnosticCode}</Text> : null}
               {diagnosticReport ? <View>
                 <Text>device diagnostics ({diagnosticReport.phase})</Text>
+                <Text>native identity: {diagnosticReport.nativeStatus} ({diagnosticReport.nativeCode})</Text>
                 {diagnosticReport.checks.map(check => <Text key={check.name}>
                   {check.name}: {check.status} ({check.code})
                 </Text>)}
