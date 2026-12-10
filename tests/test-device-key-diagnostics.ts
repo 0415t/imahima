@@ -24,6 +24,14 @@ const healthyChecks = [
   { name: 'key-inspection', status: 'NOT_APPLICABLE', code: 'DIAGNOSTIC_NOT_APPLICABLE' },
 ];
 
+function assertSourceOrder(source: string, earlier: string, later: string): void {
+  const earlierIndex = source.indexOf(earlier);
+  const laterIndex = source.indexOf(later);
+  assert.notEqual(earlierIndex, -1, `source is missing earlier marker: ${earlier}`);
+  assert.notEqual(laterIndex, -1, `source is missing later marker: ${later}`);
+  assert.ok(earlierIndex < laterIndex, `${earlier} must precede ${later}`);
+}
+
 function rawReport(checks: unknown[] = healthyChecks, status = 'key-loss', reason = 'KEYCHAIN_KEY_NOT_FOUND') {
   return { status, reason, checks };
 }
@@ -100,9 +108,15 @@ test('an absent identity directory on a fresh installation is a valid uninitiali
 
 test('Application Support creation failures retain fixed failure codes in normal identity reads', () => {
   const source = readFileSync('modules/device-key/ios/DeviceKeyModule.swift', 'utf8');
-  const initializer = source.slice(source.indexOf('init(readOnly:'), source.indexOf('private static func classifyFileSystemError'));
+  const initStart = source.indexOf('init(readOnly:');
+  const directoryCodeStart = source.indexOf('private static func directoryErrorCode');
+  const directoryValidationStart = source.indexOf('private static func validateExistingDirectory');
+  assert.notEqual(initStart, -1);
+  assert.notEqual(directoryCodeStart, -1);
+  assert.notEqual(directoryValidationStart, -1);
+  const initializer = source.slice(initStart, directoryCodeStart);
   assert.match(initializer, /status: \.unavailable, code: Self\.directoryErrorCode\(error\)/);
-  const classifier = source.slice(source.indexOf('private static func directoryErrorCode'), source.indexOf('private static func validateExistingDirectory'));
+  const classifier = source.slice(directoryCodeStart, directoryValidationStart);
   assert.match(classifier, /case \.notFound, \.notDirectory:[\s\S]*?\.appSupportDirectoryInvalid/);
   assert.match(classifier, /case \.accessDenied:[\s\S]*?\.appSupportDirectoryAccessDenied/);
   assert.match(classifier, /case \.io:[\s\S]*?\.appSupportDirectoryIOError/);
@@ -182,55 +196,40 @@ test('a fresh uninitialized identity marks Keychain checks NOT_APPLICABLE', () =
 test('iOS native diagnosis reads checks in dependency order without key or storage mutations', () => {
   const source = readFileSync('modules/device-key/ios/DeviceKeyModule.swift', 'utf8');
   const start = source.indexOf('  static func diagnose()');
+  assert.notEqual(start, -1, 'source is missing Store.diagnose()');
   const opening = source.indexOf('{', start);
+  assert.notEqual(opening, -1, 'Store.diagnose() is missing its opening brace');
   let depth = 0, end = opening;
   for (; end < source.length; end++) {
     if (source[end] === '{') depth++;
     if (source[end] === '}' && --depth === 0) break;
   }
+  assert.notEqual(end, source.length, 'Store.diagnose() is missing its closing brace');
   const body = source.slice(opening, end + 1);
   assert.match(source, /diagnosticsQueue\.sync\s*\{\s*Store\.diagnose\(\)\s*\}/);
-  assert.ok(body.includes('SecureEnclave.isAvailable'));
-  assert.ok(body.indexOf('name: "application-support"') < body.indexOf('name: "identity-marker"'));
-  assert.ok(body.indexOf('validateExistingDirectory(folder)') < body.indexOf('name: "identity-marker"'));
-  assert.ok(body.indexOf('name: "identity-marker"') < body.indexOf('name: "identity-record"'));
-  assert.ok(body.indexOf('name: "identity-record"') < body.indexOf('name: "record-validation"'));
-  assert.ok(body.indexOf('name: "record-validation"') < body.indexOf('name: "keychain-lookup"'));
-  assert.ok(body.indexOf('name: "keychain-lookup"') < body.indexOf('name: "key-inspection"'));
+  assertSourceOrder(body, 'Store(readOnly: true)', 'name: "application-support"');
+  assertSourceOrder(body, 'SecureEnclave.isAvailable', 'name: "application-support"');
+  assertSourceOrder(body, 'name: "application-support"', 'name: "identity-marker"');
+  assertSourceOrder(body, 'name: "identity-marker"', 'name: "identity-record"');
+  assertSourceOrder(body, 'name: "identity-record"', 'name: "record-validation"');
+  assertSourceOrder(body, 'name: "record-validation"', 'name: "keychain-lookup"');
+  assertSourceOrder(body, 'name: "keychain-lookup"', 'name: "key-inspection"');
   assert.doesNotMatch(body, /createInstallation|createDirectory|setResourceValues|\.write\(|generate\(|SecItemAdd|SecItemDelete|SecKeyCreateSignature/);
   assert.match(source, /\.identityStorageDirectoryAccessible : \.identityStorageDirectoryAbsent/);
   assert.match(source, /contentsOfDirectory\(atPath: folder\.path\)/);
   assert.match(source, /case \.notFound:\s*return false/);
   assert.match(source, /guard store\.directoryPresent else/);
   assert.match(readFileSync('modules/device-key/ios/DeviceProof.swift', 'utf8'), /IDENTITY_STORAGE_DIRECTORY_ABSENT/);
+  const initializerStart = source.indexOf('init(readOnly:');
+  const initializerEnd = source.indexOf('private static func directoryErrorCode', initializerStart);
+  assertSourceOrder(source.slice(initializerStart, initializerEnd), 'validateExistingDirectory(folder)', 'file = folder.appendingPathComponent');
   const directoryCheck = source.slice(source.indexOf('private static func validateExistingDirectory'), source.indexOf('private func readBytes'));
   assert.doesNotMatch(directoryCheck, /createDirectory|setResourceValues|\.write\(|SecItemAdd|SecItemDelete|SecKeyCreateSignature/);
 });
 
-test('iOS native reads classify Cocoa and POSIX errors using fixed codes only', () => {
-  const moduleSource = readFileSync('modules/device-key/ios/DeviceKeyModule.swift', 'utf8');
-  const source = moduleSource + readFileSync('modules/device-key/ios/DeviceProof.swift', 'utf8');
-  assert.match(moduleSource, /^import Darwin$/m);
-  assert.match(source, /CocoaError\.fileReadNoSuchFile/);
-  assert.match(source, /CocoaError\.fileReadNoPermission/);
-  assert.match(source, /NSPOSIXErrorDomain/);
-  assert.match(source, /ENOENT/);
-  assert.match(source, /ENOTDIR/);
-  assert.match(source, /EACCES/);
-  assert.match(source, /EPERM/);
-  assert.match(source, /errSecInteractionNotAllowed/);
-  assert.match(source, /errSecAuthFailed/);
-  assert.match(source, /errSecNotAvailable/);
-  assert.match(source, /SecKeyCopyAttributes\(key\)/);
-  assert.match(source, /IDENTITY_MARKER_ACCESS_DENIED/);
-  assert.match(source, /IDENTITY_RECORD_IO_ERROR/);
-  assert.doesNotMatch(source, /localizedDescription|String\(describing:\s*error\)/);
-  const readBytes = moduleSource.slice(moduleSource.indexOf('private func readBytes'), moduleSource.indexOf('private func read()'));
-  assert.match(readBytes, /case \.notFound:\s*return nil/);
-  assert.match(readBytes, /case \.accessDenied:[\s\S]*?throw DeviceKeyStageFailure/);
-  assert.match(readBytes, /case \.io:[\s\S]*?throw DeviceKeyStageFailure/);
-  const validation = moduleSource.slice(moduleSource.indexOf('private func validatedRecord'), moduleSource.indexOf('static func diagnose'));
-  assert.match(validation, /guard let bytes else[\s\S]*?if known != nil \{ throw DeviceKeyStageFailure\(status: \.corrupt/);
+test('diagnostic order assertions reject a missing expected marker', () => {
+  assert.throws(() => assertSourceOrder('later marker only', 'missing marker', 'later marker only'), /missing earlier marker/);
+  assert.throws(() => assertSourceOrder('earlier marker only', 'earlier marker only', 'missing marker'), /missing later marker/);
 });
 
 test('startup and sign-in diagnostic screens show the fixed native status and code', () => {

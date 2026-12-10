@@ -70,12 +70,6 @@ public final class DeviceKeyModule: Module {
   }
 }
 
-private struct StoredIdentity: Codable, Equatable {
-  let id: String
-  let stage: String
-  let fingerprint: String?
-}
-
 private struct Identity {
   let record: StoredIdentity
   let key: SecKey
@@ -91,10 +85,6 @@ private struct DiagnosticCheck {
   let status: String
   let code: DeviceKeyDiagnosticCode
   var result: [String: String] { ["name": name, "status": status, "code": code.rawValue] }
-}
-
-private enum FileSystemFailure {
-  case notFound, notDirectory, accessDenied, io
 }
 
 private struct Store {
@@ -128,26 +118,8 @@ private struct Store {
     marker = folder.appendingPathComponent("identity-v1.marker")
   }
 
-  private static func classifyFileSystemError(_ error: Error) -> FileSystemFailure {
-    var current: NSError? = error as NSError
-    for _ in 0..<5 {
-      guard let value = current else { break }
-      if value.domain == NSPOSIXErrorDomain {
-        if value.code == Int(ENOENT) { return .notFound }
-        if value.code == Int(ENOTDIR) { return .notDirectory }
-        if value.code == Int(EACCES) || value.code == Int(EPERM) { return .accessDenied }
-      }
-      if value.domain == NSCocoaErrorDomain {
-        if value.code == CocoaError.fileReadNoSuchFile.rawValue { return .notFound }
-        if value.code == CocoaError.fileReadNoPermission.rawValue { return .accessDenied }
-      }
-      current = value.userInfo[NSUnderlyingErrorKey] as? NSError
-    }
-    return .io
-  }
-
   private static func directoryErrorCode(_ error: Error) -> DeviceKeyDiagnosticCode {
-    switch classifyFileSystemError(error) {
+    switch DeviceKeyFileSystem.classify(error) {
     case .notFound, .notDirectory: return .appSupportDirectoryInvalid
     case .accessDenied: return .appSupportDirectoryAccessDenied
     case .io: return .appSupportDirectoryIOError
@@ -166,7 +138,7 @@ private struct Store {
       throw failure
     } catch {
       let code: DeviceKeyDiagnosticCode
-      switch classifyFileSystemError(error) {
+      switch DeviceKeyFileSystem.classify(error) {
       case .notFound: return false
       case .notDirectory: code = .appSupportDirectoryInvalid
       case .accessDenied: code = .appSupportDirectoryAccessDenied
@@ -178,11 +150,9 @@ private struct Store {
 
   private func readBytes(_ target: URL) throws -> Data? {
     do {
-      let handle = try FileHandle(forReadingFrom: target)
-      defer { try? handle.close() }
-      return try handle.read(upToCount: 1025) ?? Data()
-    } catch {
-      switch Self.classifyFileSystemError(error) {
+      return try DeviceKeyFileSystem.readBytes(at: target)
+    } catch let failure as DeviceKeyFileSystemFailure {
+      switch failure {
       case .notFound:
         return nil
       case .notDirectory:
@@ -195,6 +165,9 @@ private struct Store {
         throw DeviceKeyStageFailure(status: .unavailable,
           code: target == marker ? .identityMarkerIOError : .identityRecordIOError)
       }
+    } catch {
+      throw DeviceKeyStageFailure(status: .unavailable,
+        code: target == marker ? .identityMarkerIOError : .identityRecordIOError)
     }
   }
 
@@ -205,19 +178,11 @@ private struct Store {
   }
 
   private func validatedRecord(_ bytes: Data?, marker known: Data?) throws -> StoredIdentity? {
-    guard let bytes else {
-      if known != nil { throw DeviceKeyStageFailure(status: .corrupt, code: .identityRecordCorrupt) }
-      return nil
+    do {
+      return try DeviceKeyIdentityRecord.validated(bytes, marker: known)
+    } catch {
+      throw DeviceKeyStageFailure(status: .corrupt, code: .identityRecordCorrupt)
     }
-    guard bytes.count <= 1024,
-          let record = try? JSONDecoder().decode(StoredIdentity.self, from: bytes),
-          DeviceProof.validUuid(record.id),
-          known == nil || known == Data(record.id.utf8),
-          record.stage != "ready" || known != nil,
-          (record.stage == "reserved" && record.fingerprint == nil) ||
-            (record.stage == "ready" && record.fingerprint.map({ DeviceProof.matches($0, "[A-Za-z0-9_-]{43}") }) == true)
-    else { throw DeviceKeyStageFailure(status: .corrupt, code: .identityRecordCorrupt) }
-    return record
   }
 
   static func diagnose() -> [String: Any] {
