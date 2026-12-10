@@ -104,7 +104,7 @@ private struct Store {
     } catch {
       throw DeviceKeyStageFailure(status: .unavailable, code: .appSupportUnavailable)
     }
-    let folder = support.appendingPathComponent("imahima-device-key", isDirectory: true)
+    var folder = support.appendingPathComponent("imahima-device-key", isDirectory: true)
     if !readOnly {
       do {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
