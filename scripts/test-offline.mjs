@@ -38,6 +38,7 @@ const files = [
   'tests/test-push-notification-service.ts',
   'tests/test-review13.ts',
   'tests/test-server-composition.ts',
+  'tests/test-startup-diagnostics.ts',
   'tests/test-timeouts.ts',
   'tests/test-web-deployment.ts',
   'tests/test-worker-barrier.ts',
