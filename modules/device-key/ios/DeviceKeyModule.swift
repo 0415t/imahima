@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import ExpoModulesCore
 import Foundation
 import Security
@@ -97,6 +98,7 @@ private enum FileSystemFailure {
 }
 
 private struct Store {
+  private let directoryPresent: Bool
   private let file: URL
   private let marker: URL
 
@@ -116,10 +118,11 @@ private struct Store {
         values.isExcludedFromBackup = true
         try folder.setResourceValues(values)
       } catch {
-        throw DeviceKeyStageFailure(status: .unavailable, code: .appSupportUnavailable)
+        throw DeviceKeyStageFailure(status: .unavailable, code: Self.directoryErrorCode(error))
       }
+      directoryPresent = true
     } else {
-      try Self.validateExistingDirectory(folder)
+      directoryPresent = try Self.validateExistingDirectory(folder)
     }
     file = folder.appendingPathComponent("identity-v1.json")
     marker = folder.appendingPathComponent("identity-v1.marker")
@@ -143,19 +146,28 @@ private struct Store {
     return .io
   }
 
-  private static func validateExistingDirectory(_ folder: URL) throws {
+  private static func directoryErrorCode(_ error: Error) -> DeviceKeyDiagnosticCode {
+    switch classifyFileSystemError(error) {
+    case .notFound, .notDirectory: return .appSupportDirectoryInvalid
+    case .accessDenied: return .appSupportDirectoryAccessDenied
+    case .io: return .appSupportDirectoryIOError
+    }
+  }
+
+  private static func validateExistingDirectory(_ folder: URL) throws -> Bool {
     do {
       let attributes = try FileManager.default.attributesOfItem(atPath: folder.path)
       guard attributes[.type] as? FileAttributeType == .typeDirectory else {
         throw DeviceKeyStageFailure(status: .unavailable, code: .appSupportDirectoryInvalid)
       }
       _ = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+      return true
     } catch let failure as DeviceKeyStageFailure {
       throw failure
     } catch {
       let code: DeviceKeyDiagnosticCode
       switch classifyFileSystemError(error) {
-      case .notFound: code = .appSupportDirectoryMissing
+      case .notFound: return false
       case .notDirectory: code = .appSupportDirectoryInvalid
       case .accessDenied: code = .appSupportDirectoryAccessDenied
       case .io: code = .appSupportDirectoryIOError
@@ -217,7 +229,8 @@ private struct Store {
     let store: Store
     do {
       store = try Store(readOnly: true)
-      checks.append(DiagnosticCheck(name: "application-support", status: "OK", code: .identityStorageDirectoryAccessible))
+      checks.append(DiagnosticCheck(name: "application-support", status: "OK", code:
+        store.directoryPresent ? .identityStorageDirectoryAccessible : .identityStorageDirectoryAbsent))
     } catch let failure as DeviceKeyStageFailure {
       checks.append(DiagnosticCheck(name: "application-support", status: "FAILED", code: failure.code))
       checks.append(DiagnosticCheck(name: "identity-marker", status: "NOT_CHECKED", code: .diagnosticNotChecked))
@@ -234,6 +247,18 @@ private struct Store {
       checks.append(DiagnosticCheck(name: "keychain-lookup", status: "NOT_CHECKED", code: .diagnosticNotChecked))
       checks.append(DiagnosticCheck(name: "key-inspection", status: "NOT_CHECKED", code: .diagnosticNotChecked))
       return ["status": "unavailable", "reason": DeviceKeyDiagnosticCode.appSupportUnavailable.rawValue,
+        "checks": checks.map(\.result)]
+    }
+
+    guard store.directoryPresent else {
+      checks.append(DiagnosticCheck(name: "identity-marker", status: "OK", code: .identityMarkerAbsent))
+      checks.append(DiagnosticCheck(name: "identity-record", status: "OK", code: .identityRecordAbsent))
+      checks.append(DiagnosticCheck(name: "record-validation", status: "OK", code: .identityUninitialized))
+      checks.append(DiagnosticCheck(name: "keychain-lookup", status: "NOT_APPLICABLE", code: .diagnosticNotApplicable))
+      checks.append(DiagnosticCheck(name: "key-inspection", status: "NOT_APPLICABLE", code: .diagnosticNotApplicable))
+      return ["status": enclaveAvailable ? "uninitialized" : "unsupported",
+        "reason": (enclaveAvailable ? DeviceKeyDiagnosticCode.identityUninitialized
+          : DeviceKeyDiagnosticCode.secureEnclaveUnavailable).rawValue,
         "checks": checks.map(\.result)]
     }
 

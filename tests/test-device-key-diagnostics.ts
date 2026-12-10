@@ -62,7 +62,7 @@ test('a failed Application Support check prevents dependent reads and reports NO
 });
 
 test('a missing or inaccessible identity directory is not misreported as two absent files', () => {
-  for (const code of ['APP_SUPPORT_DIRECTORY_MISSING', 'APP_SUPPORT_DIRECTORY_ACCESS_DENIED', 'APP_SUPPORT_DIRECTORY_IO_ERROR']) {
+  for (const code of ['APP_SUPPORT_DIRECTORY_ACCESS_DENIED', 'APP_SUPPORT_DIRECTORY_INVALID', 'APP_SUPPORT_DIRECTORY_IO_ERROR']) {
     const report = normalizeDeviceKeyDiagnostic(rawReport([
       healthyChecks[0]!,
       { name: 'application-support', status: 'FAILED', code },
@@ -78,6 +78,34 @@ test('a missing or inaccessible identity directory is not misreported as two abs
       'NOT_CHECKED', 'NOT_CHECKED', 'NOT_CHECKED', 'NOT_CHECKED', 'NOT_CHECKED',
     ]);
   }
+});
+
+test('an absent identity directory on a fresh installation is a valid uninitialized state', () => {
+  const report = normalizeDeviceKeyDiagnostic(rawReport([
+    { name: 'secure-enclave', status: 'OK', code: 'SECURE_ENCLAVE_AVAILABLE' },
+    { name: 'application-support', status: 'OK', code: 'IDENTITY_STORAGE_DIRECTORY_ABSENT' },
+    { name: 'identity-marker', status: 'OK', code: 'IDENTITY_MARKER_ABSENT' },
+    { name: 'identity-record', status: 'OK', code: 'IDENTITY_RECORD_ABSENT' },
+    { name: 'record-validation', status: 'OK', code: 'IDENTITY_UNINITIALIZED' },
+    { name: 'keychain-lookup', status: 'NOT_APPLICABLE', code: 'DIAGNOSTIC_NOT_APPLICABLE' },
+    { name: 'key-inspection', status: 'NOT_APPLICABLE', code: 'DIAGNOSTIC_NOT_APPLICABLE' },
+  ], 'uninitialized', 'IDENTITY_UNINITIALIZED'), 'login');
+
+  assert.equal(report.nativeStatus, 'uninitialized');
+  assert.deepEqual(report.checks.map(check => check.status), [
+    'OK', 'OK', 'OK', 'OK', 'OK', 'NOT_APPLICABLE', 'NOT_APPLICABLE',
+  ]);
+  assert.equal(report.checks[1]?.code, 'IDENTITY_STORAGE_DIRECTORY_ABSENT');
+});
+
+test('Application Support creation failures retain fixed failure codes in normal identity reads', () => {
+  const source = readFileSync('modules/device-key/ios/DeviceKeyModule.swift', 'utf8');
+  const initializer = source.slice(source.indexOf('init(readOnly:'), source.indexOf('private static func classifyFileSystemError'));
+  assert.match(initializer, /status: \.unavailable, code: Self\.directoryErrorCode\(error\)/);
+  const classifier = source.slice(source.indexOf('private static func directoryErrorCode'), source.indexOf('private static func validateExistingDirectory'));
+  assert.match(classifier, /case \.notFound, \.notDirectory:[\s\S]*?\.appSupportDirectoryInvalid/);
+  assert.match(classifier, /case \.accessDenied:[\s\S]*?\.appSupportDirectoryAccessDenied/);
+  assert.match(classifier, /case \.io:[\s\S]*?\.appSupportDirectoryIOError/);
 });
 
 test('file reads distinguish absence, access denial, and generic I/O without leaking OS errors', () => {
@@ -170,15 +198,19 @@ test('iOS native diagnosis reads checks in dependency order without key or stora
   assert.ok(body.indexOf('name: "record-validation"') < body.indexOf('name: "keychain-lookup"'));
   assert.ok(body.indexOf('name: "keychain-lookup"') < body.indexOf('name: "key-inspection"'));
   assert.doesNotMatch(body, /createInstallation|createDirectory|setResourceValues|\.write\(|generate\(|SecItemAdd|SecItemDelete|SecKeyCreateSignature/);
-  assert.match(source, /code: \.identityStorageDirectoryAccessible/);
+  assert.match(source, /\.identityStorageDirectoryAccessible : \.identityStorageDirectoryAbsent/);
   assert.match(source, /contentsOfDirectory\(atPath: folder\.path\)/);
+  assert.match(source, /case \.notFound:\s*return false/);
+  assert.match(source, /guard store\.directoryPresent else/);
+  assert.match(readFileSync('modules/device-key/ios/DeviceProof.swift', 'utf8'), /IDENTITY_STORAGE_DIRECTORY_ABSENT/);
   const directoryCheck = source.slice(source.indexOf('private static func validateExistingDirectory'), source.indexOf('private func readBytes'));
   assert.doesNotMatch(directoryCheck, /createDirectory|setResourceValues|\.write\(|SecItemAdd|SecItemDelete|SecKeyCreateSignature/);
 });
 
 test('iOS native reads classify Cocoa and POSIX errors using fixed codes only', () => {
-  const source = readFileSync('modules/device-key/ios/DeviceKeyModule.swift', 'utf8')
-    + readFileSync('modules/device-key/ios/DeviceProof.swift', 'utf8');
+  const moduleSource = readFileSync('modules/device-key/ios/DeviceKeyModule.swift', 'utf8');
+  const source = moduleSource + readFileSync('modules/device-key/ios/DeviceProof.swift', 'utf8');
+  assert.match(moduleSource, /^import Darwin$/m);
   assert.match(source, /CocoaError\.fileReadNoSuchFile/);
   assert.match(source, /CocoaError\.fileReadNoPermission/);
   assert.match(source, /NSPOSIXErrorDomain/);
@@ -193,6 +225,12 @@ test('iOS native reads classify Cocoa and POSIX errors using fixed codes only', 
   assert.match(source, /IDENTITY_MARKER_ACCESS_DENIED/);
   assert.match(source, /IDENTITY_RECORD_IO_ERROR/);
   assert.doesNotMatch(source, /localizedDescription|String\(describing:\s*error\)/);
+  const readBytes = moduleSource.slice(moduleSource.indexOf('private func readBytes'), moduleSource.indexOf('private func read()'));
+  assert.match(readBytes, /case \.notFound:\s*return nil/);
+  assert.match(readBytes, /case \.accessDenied:[\s\S]*?throw DeviceKeyStageFailure/);
+  assert.match(readBytes, /case \.io:[\s\S]*?throw DeviceKeyStageFailure/);
+  const validation = moduleSource.slice(moduleSource.indexOf('private func validatedRecord'), moduleSource.indexOf('static func diagnose'));
+  assert.match(validation, /guard let bytes else[\s\S]*?if known != nil \{ throw DeviceKeyStageFailure\(status: \.corrupt/);
 });
 
 test('startup and sign-in diagnostic screens show the fixed native status and code', () => {
@@ -293,7 +331,12 @@ test('iOS unsupported identity collects diagnostics while preserving signed-out 
         return {
           status: 'unsupported', reason: 'SECURE_ENCLAVE_UNAVAILABLE', checks: [
             { name: 'secure-enclave', status: 'FAILED', code: 'SECURE_ENCLAVE_UNAVAILABLE' },
-            ...healthyChecks.slice(1),
+            { name: 'application-support', status: 'OK', code: 'IDENTITY_STORAGE_DIRECTORY_ABSENT' },
+            { name: 'identity-marker', status: 'OK', code: 'IDENTITY_MARKER_ABSENT' },
+            { name: 'identity-record', status: 'OK', code: 'IDENTITY_RECORD_ABSENT' },
+            { name: 'record-validation', status: 'OK', code: 'IDENTITY_UNINITIALIZED' },
+            { name: 'keychain-lookup', status: 'NOT_APPLICABLE', code: 'DIAGNOSTIC_NOT_APPLICABLE' },
+            { name: 'key-inspection', status: 'NOT_APPLICABLE', code: 'DIAGNOSTIC_NOT_APPLICABLE' },
           ],
         };
       },
@@ -305,6 +348,9 @@ test('iOS unsupported identity collects diagnostics while preserving signed-out 
   assert.equal(diagnosticCalls, 1);
   assert.equal(api.getDeviceKeyDiagnosticReport?.()?.phase, 'startup');
   assert.equal(api.getDeviceKeyDiagnosticReport?.()?.checks[0]?.status, 'FAILED');
+  assert.equal(api.getDeviceKeyDiagnosticReport?.()?.nativeCode, 'SECURE_ENCLAVE_UNAVAILABLE');
+  assert.equal(api.getDeviceKeyDiagnosticReport?.()?.checks[1]?.code, 'IDENTITY_STORAGE_DIRECTORY_ABSENT');
+  assert.equal(api.getDeviceKeyDiagnosticReport?.()?.checks[1]?.status, 'OK');
 
   await assert.rejects(api.identity(true, 'login'), error => {
     assert.equal(getStartupDiagnosticCode(error), 'DEVICE_KEY_UNAVAILABLE');

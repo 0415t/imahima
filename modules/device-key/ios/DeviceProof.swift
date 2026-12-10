@@ -12,7 +12,7 @@ enum DeviceKeyDiagnosticCode: String {
   case appSupportAvailable = "APP_SUPPORT_AVAILABLE"
   case appSupportUnavailable = "APP_SUPPORT_UNAVAILABLE"
   case identityStorageDirectoryAccessible = "IDENTITY_STORAGE_DIRECTORY_ACCESSIBLE"
-  case appSupportDirectoryMissing = "APP_SUPPORT_DIRECTORY_MISSING"
+  case identityStorageDirectoryAbsent = "IDENTITY_STORAGE_DIRECTORY_ABSENT"
   case appSupportDirectoryAccessDenied = "APP_SUPPORT_DIRECTORY_ACCESS_DENIED"
   case appSupportDirectoryInvalid = "APP_SUPPORT_DIRECTORY_INVALID"
   case appSupportDirectoryIOError = "APP_SUPPORT_DIRECTORY_IO_ERROR"
