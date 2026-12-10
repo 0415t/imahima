@@ -6,6 +6,7 @@ import { createExtendClient } from '../lib/free-end-action';
 import { createLogoutFlow, type LogoutSession } from '../lib/logout-flow';
 import { createManagedLogout, type ManagedDeviceApi } from '../lib/managed-logout';
 import { jwtSessionId } from '../lib/session-identity';
+import { getStartupDiagnosticCode, tagStartupDiagnostic } from '../lib/startup-diagnostics';
 import { normalizeDisplayName } from '../lib/display-name';
 import { loadSource } from './helpers/load-source';
 
@@ -277,6 +278,7 @@ test('production adapter uses JWT only for begin and exact HTTP fields for recov
         'expo-modules-core': { uuid: { v4: randomUUID } },
         'react-native': { Platform: { OS: 'android' } },
         './session-identity': { jwtSessionId },
+        './startup-diagnostics': { tagStartupDiagnostic },
         '../modules/device-key': {
             supportsLogoutRecoverySigning: () => true,
             getIdentity: async () => ({ status: 'initializing' }),
@@ -341,6 +343,7 @@ test('development native recovery allows only explicitly targeted private LAN HT
         'expo-modules-core': { uuid: { v4: randomUUID } },
         'react-native': { Platform: { OS: 'android' } },
         './session-identity': { jwtSessionId },
+        './startup-diagnostics': { tagStartupDiagnostic },
         '../modules/device-key': {
             async signDeviceProof(input: Record<string, string>) {
                 proofs.push(input); return { status: 'ready', signature: 'test' };
@@ -376,6 +379,7 @@ test('development native recovery allows only explicitly targeted private LAN HT
                 'expo-modules-core': { uuid: { v4: randomUUID } },
                 'react-native': { Platform: { OS: 'android' } },
                 './session-identity': { jwtSessionId },
+        './startup-diagnostics': { tagStartupDiagnostic },
             }, { URL, __DEV__: true });
         assert.throws(() => factory(url, 'https://auth.example.test', target).validateConfiguration(),
             /Secure device recovery API required/);
@@ -384,6 +388,7 @@ test('development native recovery allows only explicitly targeted private LAN HT
         'expo-modules-core': { uuid: { v4: randomUUID } },
         'react-native': { Platform: { OS: 'android' } },
         './session-identity': { jwtSessionId },
+        './startup-diagnostics': { tagStartupDiagnostic },
     }, { URL, __DEV__: false });
     assert.doesNotThrow(() => developmentRelease.createDeviceRecoveryApi(
         'http://192.168.42.10:3000', 'https://auth.example.test', 'development').validateConfiguration());
@@ -821,6 +826,7 @@ test('review45 rejects an insecure authenticated endpoint before Auth even with 
         'lib/device-recovery-api.ts', {
             'expo-modules-core': { uuid: { v4: randomUUID } }, 'react-native': { Platform: { OS: 'android' } },
             './session-identity': { jwtSessionId },
+        './startup-diagnostics': { tagStartupDiagnostic },
         }, { URL, __DEV__: true });
     assert.doesNotThrow(() => createDeviceRecoveryApi('https://192.168.42.10', 'https://auth.example.test', 'development').validateConfiguration());
     for (const endpoint of ['http://10.0.2.2:3000', 'http://127.0.0.1:3000']) {
@@ -937,6 +943,7 @@ test('review58 recovery uses fresh server time regardless of phone skew and fail
             'expo-modules-core': { uuid: { v4: randomUUID } },
             'react-native': { Platform: { OS: 'android' } },
             './session-identity': { jwtSessionId },
+        './startup-diagnostics': { tagStartupDiagnostic },
             '../modules/device-key': {
                 async signLogoutRecoveryProof(input: Record<string, string>) {
                     proofs.push(input); return { status: 'ready', signature: 'test' };
@@ -979,4 +986,77 @@ test('review58 recovery uses fresh server time regardless of phone skew and fail
         assert.ok(challenges.every(proof => proof.issuedAt === String(Date.parse(serverTime) / 1000)));
         assert.notEqual(challenges[0].nonce, challenges[1].nonce);
     }
+});
+
+test('fresh signed-out installation with an uninitialized device id stays available for sign-in', async () => {
+    const { restart, replaceSession, events } = managedFixture(true);
+    replaceSession(null);
+    const flow = restart();
+    assert.equal(await flow.sessionAvailability(), 'ready');
+    assert.deepEqual(events, []);
+});
+
+test('session availability preserves the classified startup diagnostic code', async () => {
+    const classified = tagStartupDiagnostic(new Error('access_token=secret user@example.test'), 'NATIVE_DEVICE_ID_READ_FAILED');
+    const flow = createLogoutFlow({
+        storage: { getItem: async () => null, setItem: async () => {}, removeItem: async () => {} },
+        prefix: 'diagnostic-test',
+        session: async () => null,
+        managed: { availability: async () => { throw classified; } } as unknown as ReturnType<typeof createManagedLogout>,
+    });
+    assert.equal(await flow.sessionAvailability(), 'read-failed');
+    assert.equal(flow.getSessionAvailabilityDiagnostic(), 'NATIVE_DEVICE_ID_READ_FAILED');
+});
+
+test('managed record read failures are classified while malformed ownership records remain blocked', async () => {
+    const { restart, failAt, stored } = managedFixture();
+    failAt('read:test:device-v2');
+    const readFailure = restart();
+    assert.equal(await readFailure.sessionAvailability(), 'read-failed');
+    assert.equal(readFailure.getSessionAvailabilityDiagnostic(), 'MANAGED_RECORD_READ_FAILED');
+
+    stored.set('test:device-v2', '{"private":"fixture"}');
+    const invalidState = restart();
+    assert.equal(await invalidState.sessionAvailability(), 'logout-pending');
+    assert.equal(invalidState.getSessionAvailabilityDiagnostic(), 'MANAGED_STATE_INVALID');
+});
+
+test('native identity and Recovery API failures keep their fixed diagnostic stage', async () => {
+    const installationId = '03000000-0000-0000-0000-000000000003';
+    const session = { user: { id: installationId }, access_token: sessionToken(installationId) };
+    let identityResult: { status: string; installationId?: string; publicKey?: string } = { status: 'uninitialized' };
+    let identityFailure: Error | undefined;
+    const { createDeviceRecoveryApi } = loadSource<{
+        createDeviceRecoveryApi(api: string, auth: string, environment?: string): ManagedDeviceApi;
+    }>('lib/device-recovery-api.ts', {
+        'expo-modules-core': { uuid: { v4: randomUUID } },
+        'react-native': { Platform: { OS: 'ios' } },
+        './session-identity': { jwtSessionId },
+        './startup-diagnostics': { tagStartupDiagnostic },
+        '../modules/device-key': {
+            supportsLogoutRecoverySigning: () => true,
+            getIdentity: async () => { if (identityFailure) throw identityFailure; return identityResult; },
+            createInstallation: async () => ({ status: 'ready', installationId }),
+            signDeviceProof: async () => ({ status: 'ready', signature: 'test' }),
+            signLogoutRecoveryProof: async () => ({ status: 'ready', signature: 'test' }),
+        },
+    }, {
+        URL, AbortController, setTimeout, clearTimeout, __DEV__: true,
+        fetch: async () => { throw new Error('private request fixture'); },
+    });
+    const api = createDeviceRecoveryApi('https://192.168.42.10', 'https://auth.example.test', 'development');
+    assert.equal(await api.identity(false), null, 'uninitialized identity is expected for a fresh signed-out installation');
+
+    identityFailure = new Error('private native fixture');
+    await assert.rejects(api.identity(false), error => getStartupDiagnosticCode(error) === 'NATIVE_DEVICE_ID_READ_FAILED');
+    identityFailure = undefined;
+    identityResult = { status: 'key-loss' };
+    await assert.rejects(api.identity(false), error => getStartupDiagnosticCode(error) === 'DEVICE_KEY_UNAVAILABLE');
+    identityResult = { status: 'ready', installationId, publicKey: 'public-fixture' };
+    await assert.rejects(api.ensureInstallation(session, installationId),
+        error => getStartupDiagnosticCode(error) === 'RECOVERY_API_REQUEST_FAILED');
+
+    const invalidApi = createDeviceRecoveryApi('http://api.example.test', 'https://auth.example.test', 'production');
+    assert.throws(() => invalidApi.validateConfiguration(),
+        error => getStartupDiagnosticCode(error) === 'RECOVERY_API_CONFIGURATION_INVALID');
 });

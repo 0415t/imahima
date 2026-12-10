@@ -1,5 +1,6 @@
 import type { createLogoutFlow, LogoutSession } from './logout-flow';
 import { jwtSessionId } from './session-identity';
+import type { StartupDiagnosticCode } from './startup-diagnostics';
 
 type Dependencies = {
     session(): Promise<LogoutSession | null>;
@@ -18,6 +19,7 @@ export function createWebLogoutFlow(deps: Dependencies): ReturnType<typeof creat
     let leaving: Promise<{ error: Error | null }> | undefined;
     let logoutTarget: string | null | undefined;
     let unsubscribe: (() => void) | undefined;
+    let sessionAvailabilityDiagnostic: StartupDiagnosticCode | undefined;
 
     function sessionIdentity(session: LogoutSession | null) {
         return session ? `${session.user.id}:${jwtSessionId(session.access_token) ?? session.access_token}` : null;
@@ -44,11 +46,13 @@ export function createWebLogoutFlow(deps: Dependencies): ReturnType<typeof creat
     }
 
     async function sessionAvailability(): Promise<'ready' | 'logout-pending' | 'read-failed'> {
+        sessionAvailabilityDiagnostic = undefined;
         if (blocked) return 'logout-pending';
         try {
             await read();
             return blocked ? 'logout-pending' : 'ready';
         } catch {
+            sessionAvailabilityDiagnostic = 'AUTH_SESSION_READ_FAILED';
             return 'read-failed';
         }
     }
@@ -125,6 +129,7 @@ export function createWebLogoutFlow(deps: Dependencies): ReturnType<typeof creat
         isBlocked: () => blocked,
         isAuthenticating: () => authenticating,
         getError: () => error,
+        getSessionAvailabilityDiagnostic: () => sessionAvailabilityDiagnostic,
         subscribe(listener) {
             listeners.add(listener);
             unsubscribe ??= deps.onSessionChange(observe);

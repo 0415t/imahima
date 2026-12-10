@@ -1,5 +1,6 @@
 import { jwtSessionId } from './session-identity';
 import type { createManagedLogout } from './managed-logout';
+import { getStartupDiagnosticCode, type StartupDiagnosticCode } from './startup-diagnostics';
 
 export type LogoutSession = { user: { id: string }; access_token: string };
 
@@ -25,6 +26,7 @@ export function createLogoutFlow(deps: {
     let registration: Promise<void> | undefined;
     let authenticating = false;
     let provisioning: { session: LogoutSession; promise: Promise<void> } | undefined;
+    let sessionAvailabilityDiagnostic: StartupDiagnosticCode | undefined;
 
     function notify() {
         for (const listener of listeners) {
@@ -40,13 +42,16 @@ export function createLogoutFlow(deps: {
     }
 
     async function sessionAvailability(): Promise<'ready' | 'logout-pending' | 'read-failed'> {
+        sessionAvailabilityDiagnostic = undefined;
         if (blocked) return 'logout-pending';
         const started = revision;
         try {
             const managed = await deps.managed.availability();
+            sessionAvailabilityDiagnostic = deps.managed.startupDiagnostic?.();
             if (blocked || started !== revision) return 'read-failed';
             return managed;
-        } catch {
+        } catch (error: unknown) {
+            sessionAvailabilityDiagnostic = getStartupDiagnosticCode(error) ?? 'STARTUP_FAILURE_UNCLASSIFIED';
             return 'read-failed';
         }
     }
@@ -188,6 +193,7 @@ export function createLogoutFlow(deps: {
         isBlocked: () => blocked,
         isAuthenticating: () => authenticating,
         getError: () => logoutError,
+        getSessionAvailabilityDiagnostic: () => sessionAvailabilityDiagnostic,
         subscribe(listener: () => void) {
             listeners.add(listener);
             return () => { listeners.delete(listener); };
