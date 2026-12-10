@@ -5,11 +5,13 @@ import Security
 
 public final class DeviceKeyModule: Module {
   private static let queue = DispatchQueue(label: "imahima.device-key")
+  private static let diagnosticsQueue = DispatchQueue(label: "imahima.device-key-diagnostics", qos: .utility)
 
   public func definition() -> ModuleDefinition {
     Name("ImahimaDeviceKey")
     AsyncFunction("getIdentity") { self.perform { try $0.getIdentity().result } }
     AsyncFunction("createInstallation") { self.perform { try $0.createInstallation().result } }
+    AsyncFunction("diagnoseIdentity") { self.diagnoseIdentity() }
     AsyncFunction("signDeviceProof") { (request: [String: String]) in
       self.signProof { identity in
         try DeviceProof.message(request, installation: identity.record.id, publicKey: identity.publicKey)
@@ -30,7 +32,7 @@ public final class DeviceKeyModule: Module {
       guard let der = SecKeyCreateSignature(identity.key, .ecdsaSignatureMessageX962SHA256, message as CFData, &error)
       else {
         _ = error?.takeRetainedValue()
-        throw DeviceKeyFailure.unavailable
+        throw DeviceKeyStageFailure(status: .unavailable, code: .secureEnclaveSignatureFailed)
       }
       let signature = try P256.Signing.ECDSASignature(derRepresentation: der as Data).rawRepresentation
       return ["status": "ready", "signature": DeviceProof.encode(signature)]
@@ -42,12 +44,28 @@ public final class DeviceKeyModule: Module {
       do {
         guard SecureEnclave.isAvailable else { throw DeviceKeyFailure.unsupported }
         return try operation(Store())
+      } catch let error as DeviceKeyStageFailure {
+        return ["status": error.status.rawValue, "reason": error.code.rawValue]
       } catch let error as DeviceKeyFailure {
-        return ["status": error.rawValue]
+        return ["status": error.rawValue, "reason": Self.reason(for: error).rawValue]
       } catch {
-        return ["status": "unavailable"]
+        return ["status": "unavailable", "reason": DeviceKeyDiagnosticCode.nativeDiagnosticUnclassified.rawValue]
       }
     }
+  }
+
+  private static func reason(for failure: DeviceKeyFailure) -> DeviceKeyDiagnosticCode {
+    switch failure {
+    case .unsupported: return .secureEnclaveUnavailable
+    case .corrupt: return .identityRecordCorrupt
+    case .keyLoss: return .keychainKeyNotFound
+    case .unavailable: return .nativeDiagnosticUnclassified
+    case .uninitialized, .initializing, .invalidRequest: return .diagnosticNotApplicable
+    }
+  }
+
+  private func diagnoseIdentity() -> [String: Any] {
+    Self.diagnosticsQueue.sync { Store.diagnose() }
   }
 }
 
@@ -67,18 +85,36 @@ private struct Identity {
   }
 }
 
+private struct DiagnosticCheck {
+  let name: String
+  let status: String
+  let code: DeviceKeyDiagnosticCode
+  var result: [String: String] { ["name": name, "status": status, "code": code.rawValue] }
+}
+
 private struct Store {
   private let file: URL
   private let marker: URL
 
-  init() throws {
-    let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
-      appropriateFor: nil, create: true)
-    var folder = support.appendingPathComponent("imahima-device-key", isDirectory: true)
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    var values = URLResourceValues()
-    values.isExcludedFromBackup = true
-    try folder.setResourceValues(values)
+  init(readOnly: Bool = false) throws {
+    let support: URL
+    do {
+      support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+        appropriateFor: nil, create: !readOnly)
+    } catch {
+      throw DeviceKeyStageFailure(status: .unavailable, code: .appSupportUnavailable)
+    }
+    let folder = support.appendingPathComponent("imahima-device-key", isDirectory: true)
+    if !readOnly {
+      do {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try folder.setResourceValues(values)
+      } catch {
+        throw DeviceKeyStageFailure(status: .unavailable, code: .appSupportUnavailable)
+      }
+    }
     file = folder.appendingPathComponent("identity-v1.json")
     marker = folder.appendingPathComponent("identity-v1.marker")
   }
@@ -90,13 +126,21 @@ private struct Store {
       return try handle.read(upToCount: 1025) ?? Data()
     } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError {
       return nil
+    } catch {
+      throw DeviceKeyStageFailure(status: .unavailable,
+        code: target == marker ? .identityMarkerReadFailed : .identityRecordReadFailed)
     }
   }
 
   private func read() throws -> StoredIdentity? {
     let known = try readBytes(marker)
-    guard let bytes = try readBytes(file) else {
-      if known != nil { throw DeviceKeyFailure.corrupt }
+    let bytes = try readBytes(file)
+    return try validatedRecord(bytes, marker: known)
+  }
+
+  private func validatedRecord(_ bytes: Data?, marker known: Data?) throws -> StoredIdentity? {
+    guard let bytes else {
+      if known != nil { throw DeviceKeyStageFailure(status: .corrupt, code: .identityRecordCorrupt) }
       return nil
     }
     guard bytes.count <= 1024,
@@ -106,13 +150,128 @@ private struct Store {
           record.stage != "ready" || known != nil,
           (record.stage == "reserved" && record.fingerprint == nil) ||
             (record.stage == "ready" && record.fingerprint.map({ DeviceProof.matches($0, "[A-Za-z0-9_-]{43}") }) == true)
-    else { throw DeviceKeyFailure.corrupt }
+    else { throw DeviceKeyStageFailure(status: .corrupt, code: .identityRecordCorrupt) }
     return record
   }
 
+  static func diagnose() -> [String: Any] {
+    var checks: [DiagnosticCheck] = []
+    let enclaveAvailable = SecureEnclave.isAvailable
+    checks.append(DiagnosticCheck(name: "secure-enclave", status: enclaveAvailable ? "OK" : "FAILED",
+      code: enclaveAvailable ? .secureEnclaveAvailable : .secureEnclaveUnavailable))
+
+    let store: Store
+    do {
+      store = try Store(readOnly: true)
+      checks.append(DiagnosticCheck(name: "application-support", status: "OK", code: .appSupportAvailable))
+    } catch {
+      checks.append(DiagnosticCheck(name: "application-support", status: "FAILED", code: .appSupportUnavailable))
+      checks.append(DiagnosticCheck(name: "identity-marker", status: "NOT_CHECKED", code: .diagnosticNotChecked))
+      checks.append(DiagnosticCheck(name: "identity-record", status: "NOT_CHECKED", code: .diagnosticNotChecked))
+      checks.append(DiagnosticCheck(name: "record-validation", status: "NOT_CHECKED", code: .diagnosticNotChecked))
+      checks.append(DiagnosticCheck(name: "keychain-lookup", status: "NOT_CHECKED", code: .diagnosticNotChecked))
+      checks.append(DiagnosticCheck(name: "key-inspection", status: "NOT_CHECKED", code: .diagnosticNotChecked))
+      return ["status": "unavailable", "reason": DeviceKeyDiagnosticCode.appSupportUnavailable.rawValue,
+        "checks": checks.map(\.result)]
+    }
+
+    let markerData: Data?
+    do {
+      markerData = try store.readBytes(store.marker)
+      checks.append(DiagnosticCheck(name: "identity-marker", status: "OK",
+        code: markerData == nil ? .identityMarkerAbsent : .identityMarkerPresent))
+    } catch {
+      markerData = nil
+      checks.append(DiagnosticCheck(name: "identity-marker", status: "FAILED", code: .identityMarkerReadFailed))
+    }
+
+    let recordData: Data?
+    do {
+      recordData = try store.readBytes(store.file)
+      checks.append(DiagnosticCheck(name: "identity-record", status: "OK",
+        code: recordData == nil ? .identityRecordAbsent : .identityRecordPresent))
+    } catch {
+      recordData = nil
+      checks.append(DiagnosticCheck(name: "identity-record", status: "FAILED", code: .identityRecordReadFailed))
+    }
+
+    if checks[2].status != "OK" || checks[3].status != "OK" {
+      checks.append(DiagnosticCheck(name: "record-validation", status: "NOT_CHECKED", code: .diagnosticNotChecked))
+      checks.append(DiagnosticCheck(name: "keychain-lookup", status: "NOT_CHECKED", code: .diagnosticNotChecked))
+      checks.append(DiagnosticCheck(name: "key-inspection", status: "NOT_CHECKED", code: .diagnosticNotChecked))
+      let reason = checks[2].status != "OK" ? DeviceKeyDiagnosticCode.identityMarkerReadFailed : .identityRecordReadFailed
+      return ["status": "unavailable", "reason": reason.rawValue, "checks": checks.map(\.result)]
+    }
+
+    let record: StoredIdentity?
+    do {
+      record = try store.validatedRecord(recordData, marker: markerData)
+      checks.append(DiagnosticCheck(name: "record-validation", status: "OK",
+        code: record == nil ? .identityUninitialized : .identityRecordValid))
+    } catch {
+      checks.append(DiagnosticCheck(name: "record-validation", status: "FAILED", code: .identityRecordCorrupt))
+      checks.append(DiagnosticCheck(name: "keychain-lookup", status: "NOT_CHECKED", code: .diagnosticNotChecked))
+      checks.append(DiagnosticCheck(name: "key-inspection", status: "NOT_CHECKED", code: .diagnosticNotChecked))
+      return ["status": "corrupt", "reason": DeviceKeyDiagnosticCode.identityRecordCorrupt.rawValue,
+        "checks": checks.map(\.result)]
+    }
+
+    guard let record else {
+      checks.append(DiagnosticCheck(name: "keychain-lookup", status: "NOT_APPLICABLE", code: .diagnosticNotApplicable))
+      checks.append(DiagnosticCheck(name: "key-inspection", status: "NOT_APPLICABLE", code: .diagnosticNotApplicable))
+      return ["status": "uninitialized", "reason": DeviceKeyDiagnosticCode.identityUninitialized.rawValue,
+        "checks": checks.map(\.result)]
+    }
+
+    let key: SecKey?
+    do {
+      key = try store.find(record.id)
+      checks.append(DiagnosticCheck(name: "keychain-lookup", status: "OK",
+        code: key == nil ? .keychainKeyNotFound : .keychainKeyFound))
+    } catch {
+      checks.append(DiagnosticCheck(name: "keychain-lookup", status: "FAILED", code: .keychainSearchFailed))
+      checks.append(DiagnosticCheck(name: "key-inspection", status: "NOT_CHECKED", code: .diagnosticNotChecked))
+      return ["status": "unavailable", "reason": DeviceKeyDiagnosticCode.keychainSearchFailed.rawValue,
+        "checks": checks.map(\.result)]
+    }
+
+    guard let key else {
+      checks.append(DiagnosticCheck(name: "key-inspection", status: "NOT_CHECKED", code: .diagnosticNotChecked))
+      if record.stage == "ready" {
+        return ["status": "key-loss", "reason": DeviceKeyDiagnosticCode.keychainKeyNotFound.rawValue,
+          "checks": checks.map(\.result)]
+      }
+      return ["status": "initializing", "reason": DeviceKeyDiagnosticCode.diagnosticNotApplicable.rawValue,
+        "checks": checks.map(\.result)]
+    }
+
+    do {
+      _ = try store.inspect(record, key)
+      checks.append(DiagnosticCheck(name: "key-inspection", status: "OK", code: .deviceKeyValid))
+      return ["status": record.stage == "ready" ? "ready" : "initializing",
+        "reason": record.stage == "ready" ? DeviceKeyDiagnosticCode.deviceKeyValid.rawValue
+          : DeviceKeyDiagnosticCode.diagnosticNotApplicable.rawValue,
+        "checks": checks.map(\.result)]
+    } catch let failure as DeviceKeyStageFailure {
+      checks.append(DiagnosticCheck(name: "key-inspection", status: "FAILED", code: failure.code))
+      return ["status": failure.status.rawValue, "reason": failure.code.rawValue,
+        "checks": checks.map(\.result)]
+    } catch {
+      checks.append(DiagnosticCheck(name: "key-inspection", status: "FAILED", code: .deviceKeyCorrupt))
+      return ["status": "corrupt", "reason": DeviceKeyDiagnosticCode.deviceKeyCorrupt.rawValue,
+        "checks": checks.map(\.result)]
+    }
+  }
+
   private func write(_ record: StoredIdentity) throws {
-    try JSONEncoder().encode(record).write(to: file, options: [.atomic, .completeFileProtection])
-    guard try read() == record else { throw DeviceKeyFailure.unavailable }
+    do {
+      try JSONEncoder().encode(record).write(to: file, options: [.atomic, .completeFileProtection])
+    } catch {
+      throw DeviceKeyStageFailure(status: .unavailable, code: .identityRecordWriteFailed)
+    }
+    guard try read() == record else {
+      throw DeviceKeyStageFailure(status: .unavailable, code: .identityRecordReadbackMismatch)
+    }
   }
 
   private func tag(_ id: String) -> Data { Data("imahima.device-key.v1.\(id)".utf8) }
@@ -126,8 +285,12 @@ private struct Store {
     var item: CFTypeRef?
     let result = SecItemCopyMatching(query as CFDictionary, &item)
     if result == errSecItemNotFound { return nil }
-    guard result == errSecSuccess else { throw DeviceKeyFailure.unavailable }
-    guard let item = item, CFGetTypeID(item) == SecKeyGetTypeID() else { throw DeviceKeyFailure.corrupt }
+    guard result == errSecSuccess else {
+      throw DeviceKeyStageFailure(status: .unavailable, code: .keychainSearchFailed)
+    }
+    guard let item = item, CFGetTypeID(item) == SecKeyGetTypeID() else {
+      throw DeviceKeyStageFailure(status: .corrupt, code: .deviceKeyCorrupt)
+    }
     return (item as! SecKey)
   }
 
@@ -136,7 +299,7 @@ private struct Store {
     guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
       .privateKeyUsage, &failure) else {
       _ = failure?.takeRetainedValue()
-      throw DeviceKeyFailure.unavailable
+      throw DeviceKeyStageFailure(status: .unavailable, code: .secureEnclaveKeyCreateFailed)
     }
     let params: [String: Any] = [
       kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits as String: 256,
@@ -148,7 +311,7 @@ private struct Store {
     ]
     guard let key = SecKeyCreateRandomKey(params as CFDictionary, &failure) else {
       _ = failure?.takeRetainedValue()
-      throw DeviceKeyFailure.unavailable
+      throw DeviceKeyStageFailure(status: .unavailable, code: .secureEnclaveKeyCreateFailed)
     }
     return key
   }
@@ -156,14 +319,18 @@ private struct Store {
   private func inspect(_ record: StoredIdentity, _ key: SecKey) throws -> Identity {
     guard let attributes = SecKeyCopyAttributes(key) as? [String: Any],
           attributes[kSecAttrTokenID as String] as? String == kSecAttrTokenIDSecureEnclave as String
-    else { throw DeviceKeyFailure.unsupported }
+    else { throw DeviceKeyStageFailure(status: .unsupported, code: .deviceKeyTypeUnsupported) }
     guard attributes[kSecAttrKeySizeInBits as String] as? Int == 256,
           attributes[kSecAttrKeyType as String] as? String == kSecAttrKeyTypeECSECPrimeRandom as String,
           let publicKey = SecKeyCopyPublicKey(key),
           let point = SecKeyCopyExternalRepresentation(publicKey, nil) as Data?,
-          point.count == 65, point.first == 4 else { throw DeviceKeyFailure.corrupt }
+          point.count == 65, point.first == 4 else {
+      throw DeviceKeyStageFailure(status: .corrupt, code: .deviceKeyCorrupt)
+    }
     let fingerprint = DeviceProof.encode(Data(SHA256.hash(data: point)))
-    if let expected = record.fingerprint, expected != fingerprint { throw DeviceKeyFailure.corrupt }
+    if let expected = record.fingerprint, expected != fingerprint {
+      throw DeviceKeyStageFailure(status: .corrupt, code: .deviceKeyCorrupt)
+    }
     return Identity(record: record, key: key, publicKey: DeviceProof.encode(point), fingerprint: fingerprint)
   }
 
@@ -186,8 +353,14 @@ private struct Store {
     }
     if try readBytes(marker) == nil {
       let bytes = Data(record.id.utf8)
-      try bytes.write(to: marker, options: [.atomic, .completeFileProtection])
-      guard try readBytes(marker) == bytes else { throw DeviceKeyFailure.unavailable }
+      do {
+        try bytes.write(to: marker, options: [.atomic, .completeFileProtection])
+      } catch {
+        throw DeviceKeyStageFailure(status: .unavailable, code: .identityMarkerWriteFailed)
+      }
+      guard try readBytes(marker) == bytes else {
+        throw DeviceKeyStageFailure(status: .unavailable, code: .identityMarkerReadbackMismatch)
+      }
     }
     let key = try find(record.id) ?? generate(record.id)
     let identity = try inspect(record, key)

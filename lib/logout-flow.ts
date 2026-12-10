@@ -1,6 +1,7 @@
 import { jwtSessionId } from './session-identity';
 import type { createManagedLogout } from './managed-logout';
-import { getStartupDiagnosticCode, type StartupDiagnosticCode } from './startup-diagnostics';
+import { getStartupDiagnosticCode, getStartupDiagnosticReport,
+    type DeviceKeyDiagnosticPhase, type DeviceKeyDiagnosticReport, type StartupDiagnosticCode } from './startup-diagnostics';
 
 export type LogoutSession = { user: { id: string }; access_token: string };
 
@@ -27,6 +28,7 @@ export function createLogoutFlow(deps: {
     let authenticating = false;
     let provisioning: { session: LogoutSession; promise: Promise<void> } | undefined;
     let sessionAvailabilityDiagnostic: StartupDiagnosticCode | undefined;
+    let sessionAvailabilityReport: DeviceKeyDiagnosticReport | undefined;
 
     function notify() {
         for (const listener of listeners) {
@@ -41,23 +43,26 @@ export function createLogoutFlow(deps: {
         notify();
     }
 
-    async function sessionAvailability(): Promise<'ready' | 'logout-pending' | 'read-failed'> {
+    async function sessionAvailability(phase: DeviceKeyDiagnosticPhase = 'startup'): Promise<'ready' | 'logout-pending' | 'read-failed'> {
         sessionAvailabilityDiagnostic = undefined;
+        sessionAvailabilityReport = undefined;
         if (blocked) return 'logout-pending';
         const started = revision;
         try {
-            const managed = await deps.managed.availability();
+            const managed = await deps.managed.availability(phase);
             sessionAvailabilityDiagnostic = deps.managed.startupDiagnostic?.();
+            sessionAvailabilityReport = deps.managed.deviceKeyDiagnosticReport?.();
             if (blocked || started !== revision) return 'read-failed';
             return managed;
         } catch (error: unknown) {
             sessionAvailabilityDiagnostic = getStartupDiagnosticCode(error) ?? 'STARTUP_FAILURE_UNCLASSIFIED';
+            sessionAvailabilityReport = getStartupDiagnosticReport(error) ?? deps.managed.deviceKeyDiagnosticReport?.();
             return 'read-failed';
         }
     }
 
-    async function canUseSession() {
-        return await sessionAvailability() === 'ready';
+    async function canUseSession(phase: DeviceKeyDiagnosticPhase = 'startup') {
+        return await sessionAvailability(phase) === 'ready';
     }
 
     async function registrationAvailable() {
@@ -100,7 +105,7 @@ export function createLogoutFlow(deps: {
         revision++;
         notify();
         try {
-            if (!await canUseSession()) throw new Error('ログアウト処理が完了していません');
+            if (!await canUseSession('login')) throw new Error('ログアウト処理が完了していません');
             if (provisioning || await deps.session()) throw new Error('Sign out before starting another session');
             await deps.managed.prepareAuthentication();
             const pending = await deps.storage.getItem(notificationBlockKey);
@@ -194,6 +199,7 @@ export function createLogoutFlow(deps: {
         isAuthenticating: () => authenticating,
         getError: () => logoutError,
         getSessionAvailabilityDiagnostic: () => sessionAvailabilityDiagnostic,
+        getSessionAvailabilityReport: () => sessionAvailabilityReport,
         subscribe(listener: () => void) {
             listeners.add(listener);
             return () => { listeners.delete(listener); };

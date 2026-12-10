@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
 import { it } from 'node:test';
 import { loadSource } from './helpers/load-source';
-import { getStartupDiagnosticCode, tagStartupDiagnostic } from '../lib/startup-diagnostics';
+import { getStartupDiagnosticCode, getStartupDiagnosticReport, tagStartupDiagnostic } from '../lib/startup-diagnostics';
 import { formatRemaining, isEffectivelyFree } from '../lib/home-state';
 
 function findTimerText(rendered: string): string | undefined {
@@ -675,7 +675,7 @@ for (const outcome of ['success', 'failure'] as const) {
 
 
 function startupLayout(failure: 'throw' | 'error', initialEvent = false, platform = 'android', signedIn = true,
-  options: { noConfig?: boolean; logoutError?: boolean; deferRead?: boolean; authReadFailure?: boolean; availability?: 'ready' | 'logout-pending' | 'read-failed'; availabilityDiagnostic?: string; prepareFailure?: Error } = {}) {
+  options: { noConfig?: boolean; logoutError?: boolean; deferRead?: boolean; authReadFailure?: boolean; availability?: 'ready' | 'logout-pending' | 'read-failed'; availabilityDiagnostic?: string; availabilityReport?: unknown; prepareFailure?: Error } = {}) {
   type TestSession = { user: { id: string }; access_token: string };
   let authListener: ((event: string, session: TestSession | null) => void) | undefined;
   let cursor = 0, reads = 0, failed = options.authReadFailure ?? true, prepared = 0, logoutRetries = 0;
@@ -715,11 +715,13 @@ function startupLayout(failure: 'throw' | 'error', initialEvent = false, platfor
     '@/lib/notification-task': { handleFreeEndAction: async () => null },
     '@/lib/session-identity': { jwtSessionId: () => 'session' },
     '@/lib/push-notifications': { registerNotificationCategories: async () => {}, registerForPushNotificationsAsync: async () => null },
-    '@/lib/startup-diagnostics': { getStartupDiagnosticCode },
+    '@/lib/startup-diagnostics': { getStartupDiagnosticCode,
+      getStartupDiagnosticReport: (error: unknown) => getStartupDiagnosticReport(error) },
     '@/lib/logout': { logoutFlow: { subscribe() {}, isBlocked: () => Boolean(options.logoutError),
       getError: () => options.logoutError ? Error('Logout failed') : null,
       revision: () => 0, isAuthenticating: () => false, sessionAvailability: async () => options.availability ?? 'ready',
       getSessionAvailabilityDiagnostic: () => options.availabilityDiagnostic,
+      getSessionAvailabilityReport: () => options.availabilityReport,
       prepareSession: async () => { prepared++; if (options.prepareFailure) throw options.prepareFailure; }, signOut: () => { logoutRetries++; } } },
     '@/lib/supabase': { hasSupabaseConfig: !options.noConfig, supabase: options.noConfig ? null : { auth: {
       onAuthStateChange: (callback: typeof authListener) => {
@@ -1010,6 +1012,35 @@ it('shows AUTH_SESSION_READ_FAILED for Auth storage failures without exposing th
     const rendered = await screen.render();
     assert.match(rendered, /AUTH_SESSION_READ_FAILED/);
     assert.doesNotMatch(rendered, /Auth storage unavailable|access_token|user@example/);
+  } finally { screen.close(); }
+});
+
+it('shows every fixed read-only device check on the startup error screen without private values', async () => {
+  const screen = startupLayout('error', false, 'ios', true, {
+    authReadFailure: false, availability: 'read-failed', availabilityDiagnostic: 'DEVICE_KEY_UNAVAILABLE',
+    availabilityReport: {
+      phase: 'startup', nativeStatus: 'key-loss', nativeCode: 'KEYCHAIN_KEY_NOT_FOUND',
+      checks: [
+        { name: 'secure-enclave', status: 'OK', code: 'SECURE_ENCLAVE_AVAILABLE' },
+        { name: 'application-support', status: 'OK', code: 'APP_SUPPORT_AVAILABLE' },
+        { name: 'identity-marker', status: 'OK', code: 'IDENTITY_MARKER_PRESENT' },
+        { name: 'identity-record', status: 'OK', code: 'IDENTITY_RECORD_PRESENT' },
+        { name: 'record-validation', status: 'OK', code: 'IDENTITY_RECORD_VALID' },
+        { name: 'keychain-lookup', status: 'OK', code: 'KEYCHAIN_KEY_NOT_FOUND' },
+        { name: 'key-inspection', status: 'NOT_CHECKED', code: 'DIAGNOSTIC_NOT_CHECKED' },
+      ],
+    },
+  });
+  try {
+    const rendered = await screen.render();
+    assert.match(rendered, /device diagnostics/);
+    assert.match(rendered, /startup/);
+    assert.match(rendered, /application-support/);
+    assert.match(rendered, /APP_SUPPORT_AVAILABLE/);
+    assert.match(rendered, /KEYCHAIN_KEY_NOT_FOUND/);
+    assert.match(rendered, /NOT_CHECKED/);
+    assert.match(rendered, /DIAGNOSTIC_NOT_CHECKED/);
+    assert.doesNotMatch(rendered, /installationId|private|token|user@example|error/);
   } finally { screen.close(); }
 });
 

@@ -9,6 +9,12 @@ import { DesignTokens } from '@/constants/design-tokens';
 import { signInUser, signUpUser } from '@/lib/auth';
 import { validateAuthForm } from '@/lib/auth-form-validation';
 import { createOperationLock } from '@/lib/operation-lock';
+import {
+  getStartupDiagnosticCode,
+  getStartupDiagnosticReport,
+  type DeviceKeyDiagnosticReport,
+  type StartupDiagnosticCode,
+} from '@/lib/startup-diagnostics';
 
 export default function SignInScreen() {
   const router = useRouter();
@@ -19,7 +25,22 @@ export default function SignInScreen() {
   const [passwordConfirmation, setPasswordConfirmation] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [diagnosticCode, setDiagnosticCode] = useState<StartupDiagnosticCode | undefined>();
+  const [diagnosticReport, setDiagnosticReport] = useState<DeviceKeyDiagnosticReport | undefined>();
   const submitLock = useRef(createOperationLock());
+
+  function showAuthError(error: Error) {
+    const code = getStartupDiagnosticCode(error);
+    if (code) {
+      setDiagnosticCode(code);
+      setDiagnosticReport(getStartupDiagnosticReport(error));
+      setErrorMessage('端末の安全な認証を確認できませんでした。');
+      return;
+    }
+    setDiagnosticCode(undefined);
+    setDiagnosticReport(undefined);
+    setErrorMessage(error.message);
+  }
 
   async function handleSubmit() {
     const submittingSignUp = isSignUp;
@@ -34,20 +55,22 @@ export default function SignInScreen() {
     if (!submitLock.current.acquire()) return;
     setIsSubmitting(true);
     setErrorMessage(null);
+    setDiagnosticCode(undefined);
+    setDiagnosticReport(undefined);
     try {
       if (submittingSignUp) {
         const { user, session, error } = await signUpUser(email.trim(), password, displayName);
-        if (error) setErrorMessage(error.message);
+        if (error) showAuthError(error);
         else if (!user) setErrorMessage('アカウントを作成できませんでした。入力内容を確認してください。');
         else if (session) router.replace('/(tabs)/home');
         else router.replace('/email-confirmation');
       } else {
         const { session, error } = await signInUser(email.trim(), password);
-        if (error) setErrorMessage(error.message);
+        if (error) showAuthError(error);
         else if (!session) setErrorMessage('ログインセッションを取得できませんでした。もう一度お試しください。');
       }
-    } catch {
-      setErrorMessage('通信に失敗しました。時間をおいてもう一度お試しください。');
+    } catch (error: unknown) {
+      showAuthError(error instanceof Error ? error : new Error('Authentication failed.'));
     } finally {
       submitLock.current.release();
       setIsSubmitting(false);
@@ -58,6 +81,8 @@ export default function SignInScreen() {
     if (submitLock.current.isLocked()) return;
     setIsSignUp(next);
     setErrorMessage(null);
+    setDiagnosticCode(undefined);
+    setDiagnosticReport(undefined);
   }
 
   return (
@@ -100,6 +125,13 @@ export default function SignInScreen() {
                 textContentType="newPassword" returnKeyType="go" onSubmitEditing={() => void handleSubmit()} /> : null}
 
               {errorMessage ? <Text accessibilityRole="alert" style={styles.error}>{errorMessage}</Text> : null}
+              {diagnosticCode ? <Text>診断コード: {diagnosticCode}</Text> : null}
+              {diagnosticReport ? <View>
+                <Text>device diagnostics ({diagnosticReport.phase})</Text>
+                {diagnosticReport.checks.map(check => <Text key={check.name}>
+                  {check.name}: {check.status} ({check.code})
+                </Text>)}
+              </View> : null}
               <Button title={isSignUp ? '登録する' : 'ログイン'} loading={isSubmitting} disabled={isSubmitting}
                 onPress={() => void handleSubmit()} />
 

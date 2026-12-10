@@ -5,7 +5,8 @@ import type { LogoutSession } from './logout-flow';
 import type { ManagedDeviceApi } from './managed-logout';
 import { jwtSessionId } from './session-identity';
 import { normalizeApiBase } from './api-base';
-import { tagStartupDiagnostic } from './startup-diagnostics';
+import { DEVICE_KEY_DIAGNOSTIC_CHECKS, normalizeDeviceKeyDiagnostic, tagStartupDiagnostic } from './startup-diagnostics';
+import type { DeviceKeyDiagnosticPhase, DeviceKeyDiagnosticReport } from './startup-diagnostics';
 
 // The same dependency-free CommonJS policy is consumed by app.config at build time.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -44,6 +45,7 @@ export function createDeviceRecoveryApi(apiUrl: string | undefined, supabaseUrl:
     environment?: string): ManagedDeviceApi {
     const issuer = () => new URL('/auth/v1', supabaseUrl).href;
     let enrolled: string | undefined;
+    let lastDeviceKeyDiagnosticReport: DeviceKeyDiagnosticReport | undefined;
     function endpoint() {
         if (!apiUrl || !environment || !isAllowedMobileApi(apiUrl, environment)) {
             throw tagStartupDiagnostic(new Error('Secure device recovery API required'), 'RECOVERY_API_CONFIGURATION_INVALID');
@@ -139,25 +141,62 @@ export function createDeviceRecoveryApi(apiUrl: string | undefined, supabaseUrl:
             try { endpoint(); issuer(); }
             catch (error: unknown) { throw tagStartupDiagnostic(error, 'RECOVERY_API_CONFIGURATION_INVALID'); }
         },
-        async identity(create) {
+        async identity(create, phase: DeviceKeyDiagnosticPhase = create ? 'login' : 'session') {
+            lastDeviceKeyDiagnosticReport = undefined;
             if (!apiUrl || !supabaseUrl) throw tagStartupDiagnostic(new Error('Device recovery API is not configured'), 'RECOVERY_API_CONFIGURATION_INVALID');
             if (Platform.OS !== 'ios' && Platform.OS !== 'android') return null;
             const native = await import('../modules/device-key');
             if (!native.supportsLogoutRecoverySigning()) return null;
+            const diagnose = async (status: string, reason?: string) => {
+                if (Platform.OS !== 'ios') {
+                    const checks = DEVICE_KEY_DIAGNOSTIC_CHECKS.map(name => ({
+                        name, status: 'NOT_APPLICABLE', code: 'DIAGNOSTIC_NOT_APPLICABLE',
+                    }));
+                    return normalizeDeviceKeyDiagnostic({ status, reason, checks }, phase);
+                }
+                let raw: unknown;
+                try { raw = await native.diagnoseIdentity(); } catch { /* Diagnostics never replace the auth failure. */ }
+                const report = normalizeDeviceKeyDiagnostic({
+                    ...(typeof raw === 'object' && raw !== null ? raw as Record<string, unknown> : {}),
+                    status,
+                    ...(reason ? { reason } : {}),
+                }, phase);
+                lastDeviceKeyDiagnosticReport = report;
+                return report;
+            };
             let result;
             try { result = await native.getIdentity(); }
-            catch (error: unknown) { throw tagStartupDiagnostic(error, 'NATIVE_DEVICE_ID_READ_FAILED'); }
+            catch {
+                throw tagStartupDiagnostic(new Error('Secure device identity could not be checked.'), 'NATIVE_DEVICE_ID_READ_FAILED',
+                    await diagnose('unavailable', 'NATIVE_DIAGNOSTIC_UNCLASSIFIED'));
+            }
             if (create && (result.status === 'uninitialized' || result.status === 'initializing')) {
                 try { result = await native.createInstallation(); }
-                catch (error: unknown) { throw tagStartupDiagnostic(error, 'NATIVE_DEVICE_ID_READ_FAILED'); }
+                catch {
+                    throw tagStartupDiagnostic(new Error('Secure device identity could not be checked.'), 'NATIVE_DEVICE_ID_READ_FAILED',
+                        await diagnose('unavailable', 'NATIVE_DIAGNOSTIC_UNCLASSIFIED'));
+                }
             }
-            if (result.status === 'unsupported' || (!create && (result.status === 'uninitialized' || result.status === 'initializing'))) return null;
-            if (result.status !== 'ready') throw tagStartupDiagnostic(new Error('Managed device key unavailable'), 'DEVICE_KEY_UNAVAILABLE');
+            if (result.status === 'unsupported') {
+                if (Platform.OS === 'ios') {
+                    const report = await diagnose('unsupported', result.reason);
+                    if (create) {
+                        throw tagStartupDiagnostic(new Error('Managed device key unavailable'), 'DEVICE_KEY_UNAVAILABLE', report);
+                    }
+                }
+                return null;
+            }
+            if (!create && (result.status === 'uninitialized' || result.status === 'initializing')) return null;
+            if (result.status !== 'ready') {
+                const report = await diagnose(result.status, result.reason);
+                throw tagStartupDiagnostic(new Error('Managed device key unavailable'), 'DEVICE_KEY_UNAVAILABLE', report);
+            }
             if (typeof result.installationId !== 'string' || !uuidPattern.test(result.installationId)) {
                 throw tagStartupDiagnostic(new Error('Managed device identity invalid'), 'NATIVE_DEVICE_ID_INVALID');
             }
             return result.installationId;
         },
+        getDeviceKeyDiagnosticReport() { return lastDeviceKeyDiagnosticReport; },
         operationId: () => uuid.v4(),
         async ensureInstallation(session, installationId) {
             if (enrolled !== installationId) {

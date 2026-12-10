@@ -16,6 +16,7 @@ const files = [
   'tests/test-invite-sharing.ts',
   'tests/test-chat.ts',
   'tests/test-device-key.ts',
+  'tests/test-device-key-diagnostics.ts',
   'tests/test-design-tokens.mjs',
   'tests/test-ui-review-regressions.mjs',
   'tests/test-extend-from-notification.ts',

@@ -130,6 +130,7 @@ export function createWebLogoutFlow(deps: Dependencies): ReturnType<typeof creat
         isAuthenticating: () => authenticating,
         getError: () => error,
         getSessionAvailabilityDiagnostic: () => sessionAvailabilityDiagnostic,
+        getSessionAvailabilityReport: () => undefined,
         subscribe(listener) {
             listeners.add(listener);
             unsubscribe ??= deps.onSessionChange(observe);

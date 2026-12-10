@@ -46,7 +46,7 @@ function loadButton() {
   }).Button;
 }
 
-function loadSignIn() {
+function loadSignIn({ auth = {}, diagnostics = {} } = {}) {
   const states = [];
   let cursor = 0;
   return () => {
@@ -70,7 +70,12 @@ function loadSignIn() {
       'react-native-safe-area-context': { SafeAreaView: 'safe-area' },
       '@/components/ui/button': { Button: 'button' }, '@/components/ui/text-field': { TextField: 'text-field' },
       '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', text: '#203d36', muted: '#6b7c76', danger: '#b84949', dangerBackground: '#fff0ee' } } },
-      '@/lib/auth': { signInUser: async () => ({}), signUpUser: async () => ({}) },
+      '@/lib/auth': { signInUser: async () => ({}), signUpUser: async () => ({}), ...auth },
+      '@/lib/startup-diagnostics': {
+        getStartupDiagnosticCode: () => undefined,
+        getStartupDiagnosticReport: () => undefined,
+        ...diagnostics,
+      },
       '@/lib/auth-form-validation': { validateAuthForm: () => null },
       '@/lib/operation-lock': { createOperationLock: () => ({ acquire: () => true, release() {}, isLocked: () => false }) },
     }, { React: react });
@@ -551,6 +556,74 @@ test('authentication fields expose their visible labels to assistive technology'
   visit(tree);
   assert.equal(inputs.length, 2);
   assert.ok(inputs.every(input => typeof input.props.accessibilityLabel === 'string' && input.props.accessibilityLabel.length > 0));
+});
+
+test('sign-in displays only fixed diagnostic details for a tagged native failure', async () => {
+  const secretError = new Error('native failure at /private/path token=secret');
+  const report = {
+    phase: 'login', nativeStatus: 'unavailable', nativeCode: 'NATIVE_STATUS_UNAVAILABLE',
+    checks: [
+      { name: 'secure-enclave', status: 'OK', code: 'SECURE_ENCLAVE_AVAILABLE' },
+      { name: 'application-support', status: 'FAILED', code: 'APP_SUPPORT_UNAVAILABLE' },
+      { name: 'identity-marker', status: 'NOT_CHECKED', code: 'DIAGNOSTIC_NOT_CHECKED' },
+    ],
+  };
+  const screen = loadSignIn({
+    auth: { signInUser: async () => ({ session: null, error: secretError }) },
+    diagnostics: {
+      getStartupDiagnosticCode: error => error === secretError ? 'NATIVE_DEVICE_ID_READ_FAILED' : undefined,
+      getStartupDiagnosticReport: error => error === secretError ? report : undefined,
+    },
+  });
+  const find = (node, predicate) => {
+    if (!node || typeof node !== 'object') return undefined;
+    if (predicate(node)) return node;
+    for (const child of node.children ?? []) {
+      const found = Array.isArray(child) ? child.map(item => find(item, predicate)).find(Boolean) : find(child, predicate);
+      if (found) return found;
+    }
+    return undefined;
+  };
+  const initial = screen();
+  find(initial, node => node.type === 'button' && typeof node.props?.onPress === 'function').props.onPress();
+  await new Promise(setImmediate);
+  const rendered = JSON.stringify(screen());
+  assert.match(rendered, /NATIVE_DEVICE_ID_READ_FAILED/);
+  assert.match(rendered, /device diagnostics/);
+  assert.match(rendered, /APP_SUPPORT_UNAVAILABLE/);
+  assert.match(rendered, /NOT_CHECKED/);
+  assert.doesNotMatch(rendered, /native failure|private\/path|token=secret/);
+});
+
+test('sign-up displays only fixed diagnostic details for a tagged native failure', async () => {
+  const secretError = new Error('native failure at /private/path token=secret');
+  const report = { phase: 'login', nativeStatus: 'unavailable', nativeCode: 'APP_SUPPORT_UNAVAILABLE', checks: [
+    { name: 'application-support', status: 'FAILED', code: 'APP_SUPPORT_UNAVAILABLE' },
+  ] };
+  const screen = loadSignIn({
+    auth: { signUpUser: async () => ({ user: null, session: null, error: secretError }) },
+    diagnostics: {
+      getStartupDiagnosticCode: error => error === secretError ? 'DEVICE_KEY_UNAVAILABLE' : undefined,
+      getStartupDiagnosticReport: error => error === secretError ? report : undefined,
+    },
+  });
+  const find = (node, predicate) => {
+    if (!node || typeof node !== 'object') return undefined;
+    if (predicate(node)) return node;
+    for (const child of node.children ?? []) {
+      const found = Array.isArray(child) ? child.map(item => find(item, predicate)).find(Boolean) : find(child, predicate);
+      if (found) return found;
+    }
+    return undefined;
+  };
+  find(screen(), node => node.type === 'button' && node.props?.title === '新規登録').props.onPress();
+  const signup = screen();
+  find(signup, node => node.type === 'button' && node.props?.title === '登録する').props.onPress();
+  await new Promise(setImmediate);
+  const rendered = JSON.stringify(screen());
+  assert.match(rendered, /DEVICE_KEY_UNAVAILABLE/);
+  assert.match(rendered, /APP_SUPPORT_UNAVAILABLE/);
+  assert.doesNotMatch(rendered, /native failure|private\/path|token=secret/);
 });
 
 test('timer options stay fixed while saving and become selectable after failure', async () => {

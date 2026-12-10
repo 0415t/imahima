@@ -6,7 +6,7 @@ import { createExtendClient } from '../lib/free-end-action';
 import { createLogoutFlow, type LogoutSession } from '../lib/logout-flow';
 import { createManagedLogout, type ManagedDeviceApi } from '../lib/managed-logout';
 import { jwtSessionId } from '../lib/session-identity';
-import { getStartupDiagnosticCode, tagStartupDiagnostic } from '../lib/startup-diagnostics';
+import { DEVICE_KEY_DIAGNOSTIC_CHECKS, getStartupDiagnosticCode, normalizeDeviceKeyDiagnostic, tagStartupDiagnostic } from '../lib/startup-diagnostics';
 import { normalizeDisplayName } from '../lib/display-name';
 import { loadSource } from './helpers/load-source';
 
@@ -1032,7 +1032,7 @@ test('native identity and Recovery API failures keep their fixed diagnostic stag
         'expo-modules-core': { uuid: { v4: randomUUID } },
         'react-native': { Platform: { OS: 'ios' } },
         './session-identity': { jwtSessionId },
-        './startup-diagnostics': { tagStartupDiagnostic },
+        './startup-diagnostics': { tagStartupDiagnostic, normalizeDeviceKeyDiagnostic, DEVICE_KEY_DIAGNOSTIC_CHECKS },
         '../modules/device-key': {
             supportsLogoutRecoverySigning: () => true,
             getIdentity: async () => { if (identityFailure) throw identityFailure; return identityResult; },

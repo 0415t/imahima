@@ -30,6 +30,7 @@ export type LogoutRecoveryProofRequest = RecoveryContext & (
 
 type Failure = {
   status: 'unsupported' | 'unavailable' | 'uninitialized' | 'initializing' | 'key-loss' | 'corrupt' | 'invalid-request';
+  reason?: string;
 };
 export type DeviceIdentityResult = Failure | {
   status: 'ready'; installationId: string; publicKey: string;
@@ -42,6 +43,7 @@ type NativeDeviceKey = {
   createInstallation(): Promise<DeviceIdentityResult>;
   signDeviceProof(request: DeviceProofRequest): Promise<DeviceSignatureResult>;
   signLogoutRecoveryProof?(request: LogoutRecoveryProofRequest): Promise<DeviceSignatureResult>;
+  diagnoseIdentity?(): Promise<unknown>;
 };
 
 const native = requireOptionalNativeModule<NativeDeviceKey>('ImahimaDeviceKey');
@@ -61,6 +63,10 @@ export async function signDeviceProof(request: DeviceProofRequest): Promise<Devi
 
 export async function signLogoutRecoveryProof(request: LogoutRecoveryProofRequest): Promise<DeviceSignatureResult> {
   return native?.signLogoutRecoveryProof?.(request) ?? unsupported;
+}
+
+export async function diagnoseIdentity(): Promise<unknown> {
+  return native?.diagnoseIdentity ? native.diagnoseIdentity() : null;
 }
 
 export function supportsLogoutRecoverySigning(): boolean {
