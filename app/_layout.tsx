@@ -15,7 +15,8 @@ import { EntryAuthContext } from '@/lib/entry-auth';
 import { handleFreeEndAction } from '@/lib/notification-task';
 import { logoutFlow } from '@/lib/logout';
 import { jwtSessionId } from '@/lib/session-identity';
-import { getStartupDiagnosticCode, type StartupDiagnosticCode } from '@/lib/startup-diagnostics';
+import { getStartupDiagnosticCode, getStartupDiagnosticReport,
+  type DeviceKeyDiagnosticReport, type StartupDiagnosticCode } from '@/lib/startup-diagnostics';
 import { hasSupabaseConfig, supabase } from '@/lib/supabase';
 
 export const unstable_settings = {
@@ -32,6 +33,7 @@ export default function RootLayout() {
   const [storageReadFailed, setStorageReadFailed] = useState(false);
   const [authReadFailed, setAuthReadFailed] = useState(false);
   const [startupDiagnosticCode, setStartupDiagnosticCode] = useState<StartupDiagnosticCode | undefined>();
+  const [startupDiagnosticReport, setStartupDiagnosticReport] = useState<DeviceKeyDiagnosticReport | undefined>();
   const [storageRetry, setStorageRetry] = useState(0);
   const sessionUser = session?.user.id;
   const sessionId = session ? jwtSessionId(session.access_token) : undefined;
@@ -42,7 +44,7 @@ export default function RootLayout() {
     && checkedSession?.identity === identity && (!session || (!authenticating && checkedSession.revision === revision)));
   const userId = authorized ? sessionUser : undefined;
   const ready = !isLoading && authorized && !blocked;
-  const retryAuth = () => { setStartupDiagnosticCode(undefined); setIsLoading(true); setStorageRetry(attempt => attempt + 1); };
+  const retryAuth = () => { setStartupDiagnosticCode(undefined); setStartupDiagnosticReport(undefined); setIsLoading(true); setStorageRetry(attempt => attempt + 1); };
 
   useEffect(() => {
     if (!hasSupabaseConfig || !supabase) {
@@ -65,11 +67,13 @@ export default function RootLayout() {
       setSession(data.session);
       setAuthReadFailed(false);
       setStartupDiagnosticCode(undefined);
+      setStartupDiagnosticReport(undefined);
     }).catch(() => {
       if (!active || started !== authRevision) return;
       setCheckedSession(null);
       setAuthReadFailed(true);
       setStartupDiagnosticCode('AUTH_SESSION_READ_FAILED');
+      setStartupDiagnosticReport(undefined);
     }).finally(() => { if (active) setIsLoading(false); });
     return () => { active = false; subscription.unsubscribe(); };
   }, [storageRetry]);
@@ -82,6 +86,7 @@ export default function RootLayout() {
       if (availability === 'ready' && session) await logoutFlow.prepareSession(session);
       if (!active) return;
       const diagnostic = logoutFlow.getSessionAvailabilityDiagnostic();
+      setStartupDiagnosticReport(logoutFlow.getSessionAvailabilityReport());
       setStartupDiagnosticCode(availability === 'read-failed'
         ? diagnostic ?? 'STARTUP_FAILURE_UNCLASSIFIED' : diagnostic);
       setStorageReadFailed(availability === 'read-failed');
@@ -92,6 +97,7 @@ export default function RootLayout() {
       setCheckedSession(null);
       setStorageReadFailed(true);
       setStartupDiagnosticCode(getStartupDiagnosticCode(error) ?? 'STARTUP_FAILURE_UNCLASSIFIED');
+      setStartupDiagnosticReport(getStartupDiagnosticReport(error));
     });
     return () => { active = false; };
   }, [authenticating, authReadFailed, blocked, isLoading, revision, identity, session, storageRetry]);
@@ -187,12 +193,24 @@ export default function RootLayout() {
     <ThemedView style={styles.loading}>
       <ThemedText accessibilityRole="alert">ログアウトを完了できませんでした。</ThemedText>
       {startupDiagnosticCode ? <ThemedText>診断コード: {startupDiagnosticCode}</ThemedText> : null}
+      {startupDiagnosticReport ? <ThemedView>
+        <ThemedText>device diagnostics ({startupDiagnosticReport.phase})</ThemedText>
+        {startupDiagnosticReport.checks.map(check => <ThemedText key={check.name}>
+          {check.name}: {check.status} ({check.code})
+        </ThemedText>)}
+      </ThemedView> : null}
       <Button title="再試行" onPress={() => { void logoutFlow.signOut(); }} />
     </ThemedView>
   ) : (authReadFailed || storageReadFailed) && !blocked ? (
     <ThemedView style={styles.loading}>
       <ThemedText accessibilityRole="alert">ログイン状態を確認できませんでした。</ThemedText>
       <ThemedText>診断コード: {startupDiagnosticCode ?? 'STARTUP_FAILURE_UNCLASSIFIED'}</ThemedText>
+      {startupDiagnosticReport ? <ThemedView>
+        <ThemedText>device diagnostics ({startupDiagnosticReport.phase})</ThemedText>
+        {startupDiagnosticReport.checks.map(check => <ThemedText key={check.name}>
+          {check.name}: {check.status} ({check.code})
+        </ThemedText>)}
+      </ThemedView> : null}
       <Button title="再確認" onPress={retryAuth} />
     </ThemedView>
   ) : !ready ? (

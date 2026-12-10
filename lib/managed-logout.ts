@@ -1,6 +1,6 @@
 import { jwtSessionId } from './session-identity';
 import type { LogoutSession } from './logout-flow';
-import { tagStartupDiagnostic, type StartupDiagnosticCode } from './startup-diagnostics';
+import { tagStartupDiagnostic, type DeviceKeyDiagnosticPhase, type DeviceKeyDiagnosticReport, type StartupDiagnosticCode } from './startup-diagnostics';
 
 type Storage = { getItem(key: string): Promise<string | null>; setItem(key: string, value: string): Promise<void>;
     removeItem(key: string): Promise<void> };
@@ -13,7 +13,8 @@ type Receipt = { recoveryId: string; status: 'pending' | 'confirmed' | 'cleared'
 
 export type ManagedDeviceApi = {
     validateConfiguration(): void;
-    identity(create: boolean): Promise<string | null>;
+    identity(create: boolean, phase?: DeviceKeyDiagnosticPhase): Promise<string | null>;
+    getDeviceKeyDiagnosticReport?(): DeviceKeyDiagnosticReport | undefined;
     operationId(): string;
     ensureInstallation(session: LogoutSession, installationId: string): Promise<void>;
     open(session: LogoutSession, installationId: string): Promise<string>;
@@ -75,7 +76,7 @@ export function createManagedLogout(options: {
     let rejectedRegistration: { operationId: string; previous: Binding } | undefined;
     let startupDiagnostic: StartupDiagnosticCode | undefined;
 
-    async function availability() {
+    async function availability(phase: DeviceKeyDiagnosticPhase = 'startup') {
         startupDiagnostic = undefined;
         let journal: string | null, intent: string | null, binding: string | null, request: string | null;
         try {
@@ -95,11 +96,14 @@ export function createManagedLogout(options: {
             }
             const session = await options.session();
             if (!session || !owns(session, record)) return 'logout-pending' as const;
-            if (await api.identity(false) !== record.installationId) return 'logout-pending' as const;
+            if (await api.identity(false, phase) !== record.installationId) return 'logout-pending' as const;
         } else {
-            const installation = await api.identity(false);
+            const installation = await api.identity(false, phase);
             const clean = await storage.getItem(cleanKey);
-            if (!installation && await options.session()) throw new Error('Managed device key is unavailable');
+            if (!installation && await options.session()) {
+                throw tagStartupDiagnostic(new Error('Managed device key is unavailable'), 'DEVICE_KEY_UNAVAILABLE',
+                    api.getDeviceKeyDiagnosticReport?.());
+            }
             if (installation && clean !== installation && !(clean === 'preflight' && !await options.session())) {
                 const bootstrap = await storage.getItem(bootstrapKey);
                 const session = await options.session();
@@ -111,13 +115,13 @@ export function createManagedLogout(options: {
 
     async function prepareAuthentication() {
         api.validateConfiguration();
-        const installation = await api.identity(false);
+        const installation = await api.identity(false, 'login');
         const clean = await storage.getItem(cleanKey);
         if (installation && clean === installation) return;
         if ((installation && clean !== 'preflight') || (!installation && clean !== null && clean !== 'preflight')) throw new Error('Managed installation has no local binding');
         // No server write is possible while the unauthenticated reservation exists.
         if (!installation) await storage.setItem(cleanKey, 'preflight');
-        const ready = installation ?? await api.identity(true);
+        const ready = installation ?? await api.identity(true, 'login');
         if (!ready) throw new Error('Hardware-backed device key unavailable');
         await storage.setItem(cleanKey, ready);
     }
@@ -353,5 +357,6 @@ export function createManagedLogout(options: {
     }
 
     return { save, finish, requestLogout, availability, initialize, prepareAuthentication, notificationReady,
-        startupDiagnostic: () => startupDiagnostic };
+        startupDiagnostic: () => startupDiagnostic,
+        deviceKeyDiagnosticReport: () => api.getDeviceKeyDiagnosticReport?.() };
 }

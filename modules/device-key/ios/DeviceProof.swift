@@ -6,6 +6,43 @@ enum DeviceKeyFailure: String, Error {
   case invalidRequest = "invalid-request"
 }
 
+enum DeviceKeyDiagnosticCode: String {
+  case secureEnclaveAvailable = "SECURE_ENCLAVE_AVAILABLE"
+  case secureEnclaveUnavailable = "SECURE_ENCLAVE_UNAVAILABLE"
+  case appSupportAvailable = "APP_SUPPORT_AVAILABLE"
+  case appSupportUnavailable = "APP_SUPPORT_UNAVAILABLE"
+  case identityMarkerPresent = "IDENTITY_MARKER_PRESENT"
+  case identityMarkerAbsent = "IDENTITY_MARKER_ABSENT"
+  case identityMarkerReadFailed = "IDENTITY_MARKER_READ_FAILED"
+  case identityMarkerWriteFailed = "IDENTITY_MARKER_WRITE_FAILED"
+  case identityMarkerReadbackMismatch = "IDENTITY_MARKER_READBACK_MISMATCH"
+  case identityRecordPresent = "IDENTITY_RECORD_PRESENT"
+  case identityRecordAbsent = "IDENTITY_RECORD_ABSENT"
+  case identityRecordReadFailed = "IDENTITY_RECORD_READ_FAILED"
+  case identityRecordWriteFailed = "IDENTITY_RECORD_WRITE_FAILED"
+  case identityRecordReadbackMismatch = "IDENTITY_RECORD_READBACK_MISMATCH"
+  case identityRecordValid = "IDENTITY_RECORD_VALID"
+  case identityRecordCorrupt = "IDENTITY_RECORD_CORRUPT"
+  case identityUninitialized = "IDENTITY_UNINITIALIZED"
+  case keychainKeyFound = "KEYCHAIN_KEY_FOUND"
+  case keychainKeyNotFound = "KEYCHAIN_KEY_NOT_FOUND"
+  case keychainSearchFailed = "KEYCHAIN_SEARCH_FAILED"
+  case deviceKeyValid = "DEVICE_KEY_VALID"
+  case deviceKeyCorrupt = "DEVICE_KEY_CORRUPT"
+  case deviceKeyTypeUnsupported = "DEVICE_KEY_TYPE_UNSUPPORTED"
+  case deviceKeyUnavailable = "DEVICE_KEY_UNAVAILABLE"
+  case secureEnclaveKeyCreateFailed = "SECURE_ENCLAVE_KEY_CREATE_FAILED"
+  case secureEnclaveSignatureFailed = "SECURE_ENCLAVE_SIGNATURE_FAILED"
+  case diagnosticNotChecked = "DIAGNOSTIC_NOT_CHECKED"
+  case diagnosticNotApplicable = "DIAGNOSTIC_NOT_APPLICABLE"
+  case nativeDiagnosticUnclassified = "NATIVE_DIAGNOSTIC_UNCLASSIFIED"
+}
+
+struct DeviceKeyStageFailure: Error {
+  let status: DeviceKeyFailure
+  let code: DeviceKeyDiagnosticCode
+}
+
 enum DeviceProof {
   private static let purposes: Set<String> = ["enroll", "register", "fence", "lookup", "confirm_auth_revocation", "begin_logout", "lookup_generation", "begin_session_logout"]
   private static let recoveryPurposes: Set<String> = ["discover", "discover-binding", "confirm", "ack"]
