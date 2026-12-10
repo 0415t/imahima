@@ -308,6 +308,40 @@ test('getIdentity preserves key-loss, corrupt, and unavailable statuses for the 
   }
 });
 
+test('the original native failure reason survives a later diagnostic with different results', async () => {
+  const apiModule = loadSource<{
+    createDeviceRecoveryApi(api: string, auth: string, environment: string): {
+      identity(create: boolean, phase?: 'startup' | 'login'): Promise<string | null>;
+    };
+  }>('lib/device-recovery-api.ts', {
+    'expo-modules-core': { uuid: { v4: () => '11111111-1111-4111-8111-111111111111' } },
+    'react-native': { Platform: { OS: 'ios' } },
+    './session-identity': { jwtSessionId: () => 'session' },
+    './startup-diagnostics': await import('../lib/startup-diagnostics'),
+    '../modules/device-key': {
+      supportsLogoutRecoverySigning: () => true,
+      getIdentity: async () => ({ status: 'unavailable', reason: 'IDENTITY_RECORD_IO_ERROR' }),
+      createInstallation: async () => assert.fail('diagnostic failure must never create a key'),
+      signDeviceProof: async () => assert.fail('diagnostic failure must never sign'),
+      diagnoseIdentity: async () => ({
+        status: 'ready', reason: 'DEVICE_KEY_VALID',
+        checks: healthyChecks,
+      }),
+    },
+  }, { URL, AbortController, setTimeout, clearTimeout, __DEV__: true });
+  const api = apiModule.createDeviceRecoveryApi('https://api.example.test', 'https://auth.example.test', 'production');
+
+  await assert.rejects(api.identity(false, 'startup'), error => {
+    const report = getStartupDiagnosticReport(error);
+    assert.equal(getStartupDiagnosticCode(error), 'DEVICE_KEY_UNAVAILABLE');
+    assert.equal(report?.nativeStatus, 'unavailable');
+    assert.equal(report?.nativeCode, 'IDENTITY_RECORD_IO_ERROR');
+    assert.equal(report?.checks[4]?.status, 'OK');
+    assert.equal(report?.checks[4]?.code, 'IDENTITY_UNINITIALIZED');
+    return true;
+  });
+});
+
 test('iOS unsupported identity collects diagnostics while preserving signed-out and login fail-closed behavior', async () => {
   let diagnosticCalls = 0;
   const apiModule = loadSource<{

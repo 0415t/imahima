@@ -29,6 +29,39 @@ final class DeviceKeyFileSystemTests: XCTestCase {
     XCTAssertEqual(DeviceKeyFileSystem.classify(NSError(domain: "private.internal", code: 42)), .io)
   }
 
+  func testMissingOuterErrorCannotHideAccessDeniedOrInvalidParent() {
+    let missing = CocoaError.fileReadNoSuchFile.rawValue
+    for code in [EACCES, EPERM] {
+      let underlying = NSError(domain: NSPOSIXErrorDomain, code: Int(code))
+      let wrapped = NSError(domain: NSCocoaErrorDomain, code: missing, userInfo: [NSUnderlyingErrorKey: underlying])
+      XCTAssertEqual(DeviceKeyFileSystem.classify(wrapped), .accessDenied)
+    }
+
+    let invalidParent = NSError(domain: NSPOSIXErrorDomain, code: Int(ENOTDIR))
+    let wrapped = NSError(domain: NSCocoaErrorDomain, code: missing, userInfo: [NSUnderlyingErrorKey: invalidParent])
+    XCTAssertEqual(DeviceKeyFileSystem.classify(wrapped), .notDirectory)
+  }
+
+  func testOuterAndInnerErrorOrderDoesNotDowngradeFailureToMissing() {
+    let missing = NSError(domain: NSCocoaErrorDomain, code: CocoaError.fileNoSuchFile.rawValue)
+    let denied = NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES))
+    let outerMissing = NSError(domain: NSCocoaErrorDomain, code: CocoaError.fileReadNoSuchFile.rawValue,
+      userInfo: [NSUnderlyingErrorKey: denied])
+    let outerDenied = NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM),
+      userInfo: [NSUnderlyingErrorKey: missing])
+
+    XCTAssertEqual(DeviceKeyFileSystem.classify(outerMissing), .accessDenied)
+    XCTAssertEqual(DeviceKeyFileSystem.classify(outerDenied), .accessDenied)
+  }
+
+  func testUnknownUnderlyingErrorPreventsMissingClassification() {
+    let unknown = NSError(domain: "private.internal", code: 42)
+    let wrapped = NSError(domain: NSCocoaErrorDomain, code: CocoaError.fileNoSuchFile.rawValue,
+      userInfo: [NSUnderlyingErrorKey: unknown])
+
+    XCTAssertEqual(DeviceKeyFileSystem.classify(wrapped), .io)
+  }
+
   func testFoundationReadsExistingBytesAndPreservesCorruptBytesForValidation() throws {
     try withTemporaryDirectory { directory in
       let file = directory.appendingPathComponent("identity.json")
