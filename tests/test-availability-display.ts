@@ -705,6 +705,7 @@ function startupLayout(failure: 'throw' | 'error', initialEvent = false, platfor
   const Stack = Object.assign('stack', { Protected: 'protected', Screen: 'screen' });
   const module = loadSource<{ default(): unknown }>('app/_layout.tsx', {
     '@/components/android-chat-notification-navigation': { AndroidChatNotificationNavigation: 'android-chat-navigation' },
+    '@/components/ios-chat-notification-navigation': { IosChatNotificationNavigation: 'ios-chat-navigation' },
     react, 'react-native': { ActivityIndicator: 'spinner', Button: 'button', Platform: { OS: platform },
       StyleSheet: { create: (s: unknown) => s } },
     ...(platform === 'web' ? {} : { 'expo-notifications': { addNotificationResponseReceivedListener: () => ({ remove() {} }),
@@ -788,6 +789,14 @@ it('mounts chat notification navigation only after Android session preparation',
     assert.match(await screen.render(), /android-chat-navigation/);
   } finally { screen.close(); }
 });
+it('mounts iOS chat notification navigation only after session preparation', async () => {
+  const screen = startupLayout('error', false, 'ios');
+  try {
+    assert.doesNotMatch(await screen.render(), /ios-chat-navigation/);
+    screen.retry();
+    assert.match(await screen.render(), /ios-chat-navigation/);
+  } finally { screen.close(); }
+});
 it('signals completed Android token registration to the saved-response consumer', async () => {
   const screen = startupLayout('error', false, 'android', true, { pushToken: true });
   try {
@@ -798,6 +807,11 @@ it('signals completed Android token registration to the saved-response consumer'
 for (const platform of ['ios', 'web']) it(`does not mount Android chat notification navigation on ${platform}`, async () => {
   const screen = startupLayout('error', false, platform);
   try { await screen.render(); screen.retry(); assert.doesNotMatch(await screen.render(), /android-chat-navigation/); }
+  finally { screen.close(); }
+});
+for (const platform of ['android', 'web']) it(`does not mount iOS chat notification navigation on ${platform}`, async () => {
+  const screen = startupLayout('error', false, platform);
+  try { await screen.render(); screen.retry(); assert.doesNotMatch(await screen.render(), /ios-chat-navigation/); }
   finally { screen.close(); }
 });
 

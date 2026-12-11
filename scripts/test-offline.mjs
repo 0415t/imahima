@@ -15,6 +15,7 @@ const files = [
   'tests/test-api-docker-image-config.mjs',
   'tests/test-chat-notification-response.ts',
   'tests/test-android-chat-navigation.ts',
+  'tests/test-ios-chat-notification-navigation.ts',
   'tests/test-chat-state.ts',
   'tests/test-operation-lock.ts',
   'tests/test-invite-sharing.ts',

@@ -10,6 +10,7 @@ import 'react-native-reanimated';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { AndroidChatNotificationNavigation } from '@/components/android-chat-notification-navigation';
+import { IosChatNotificationNavigation } from '@/components/ios-chat-notification-navigation';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { EntryAuthContext } from '@/lib/entry-auth';
 // バックグラウンドタスクの定義・登録のためモジュールスコープで読み込む
@@ -169,7 +170,7 @@ export default function RootLayout() {
         }
 
         await logoutFlow.save(userId, token);
-        if (isActive && Platform.OS === 'android') setPushRegistrationRevision(value => value + 1);
+        if (isActive && Platform.OS !== 'web') setPushRegistrationRevision(value => value + 1);
       } catch (error: unknown) {
         console.log('[push] 取得・保存に失敗しました:', error);
 
@@ -270,6 +271,9 @@ export default function RootLayout() {
           </Stack>
           {Platform.OS === 'android' && ready && session && (
             <AndroidChatNotificationNavigation session={session} revision={revision} registrationRevision={pushRegistrationRevision} />
+          )}
+          {Platform.OS === 'ios' && ready && session && (
+            <IosChatNotificationNavigation session={session} revision={revision} registrationRevision={pushRegistrationRevision} />
           )}
         </EntryAuthContext.Provider>
       )}
