@@ -1,9 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   isIosAffected,
   resolveIosAffected,
 } from '../../scripts/ci/ios-change-detection.mjs';
+
+test('wires the detected iOS requirement into the stable gate', () => {
+  const workflow = readFileSync(new URL('../../.github/workflows/ios-native.yml', import.meta.url), 'utf8');
+  assert.match(workflow, /outputs:\s*\n\s+run_ios: \$\{\{ steps\.detect\.outputs\.run_ios \}\}/);
+  assert.match(workflow, /IOS_REQUIRED: \$\{\{ needs\.detect-changes\.outputs\.run_ios \}\}/);
+});
 
 test('runs iOS validation for native module and Expo configuration changes', () => {
   for (const path of [

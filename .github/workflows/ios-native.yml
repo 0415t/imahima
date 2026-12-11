@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      run-ios: ${{ steps.detect.outputs.run_ios }}
+      run_ios: ${{ steps.detect.outputs.run_ios }}
     steps:
       - uses: actions/checkout@v4
         with:
