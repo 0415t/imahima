@@ -1021,7 +1021,10 @@ for (const platform of ['android', 'ios', 'web']) {
         assert.equal(message.type, 'pressable');
         assert.equal(typeof message.props?.onLongPress, 'function', 'own message supports long press');
         assert.equal(message.props?.onPress, undefined, 'ordinary taps do not delete');
-        (message.props?.onLongPress as () => void)();
+        assert.equal(JSON.stringify(message.props?.accessibilityActions), JSON.stringify([{ name: 'delete', label: '削除' }]));
+        (message.props?.onAccessibilityAction as (event: unknown) => void)({ nativeEvent: { actionName: 'unrecognized' } });
+        assert.equal(dialog().props?.visible, false);
+        (message.props?.onAccessibilityAction as (event: unknown) => void)({ nativeEvent: { actionName: 'delete' } });
       }
     };
     try {
