@@ -33,12 +33,26 @@ export function createApp(
   requestTimeoutMs?: number,
   deviceVerifier?: Router,
   logoutRecovery?: Router,
-  options: { webRoot?: string; notificationSettings?: NotificationSettingsDependencies } = {}
+  options: { webRoot?: string; notificationSettings?: NotificationSettingsDependencies; targetEnvironment?: 'development' | 'production' } = {}
 ) {
   // All API routes live on this router, which is mounted at /api. Inside it, req.path
   // has no /api prefix, so the /groups path checks below keep matching.
   const root = express();
   root.disable('x-powered-by');
+  if (options.targetEnvironment === 'development') {
+    root.use('/api', (request, response, next) => {
+      response.vary('Origin');
+      if (request.get('origin') !== 'http://localhost:8082') { next(); return; }
+      response.set('Access-Control-Allow-Origin', 'http://localhost:8082');
+      if (request.method === 'OPTIONS') {
+        response.set('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+        response.set('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+        response.status(204).end();
+        return;
+      }
+      next();
+    });
+  }
   const app = express.Router();
 
   app.use(requestDeadline(requestTimeoutMs));

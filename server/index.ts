@@ -89,6 +89,8 @@ const app = createApp({
   extendIsFreeFromNotification: notificationSessionExtender(verifierPool),
 }, groups, chatService(serverSupabase, groups), undefined, deviceVerifier, recoveryRouter, {
   webRoot, notificationSettings: notificationSettingsService(serverSupabase, getUserId, groups),
+  targetEnvironment: process.env.IMAHIMA_SERVER_MODE === 'api-only' && process.env.IMAHIMA_TARGET_ENV === 'development'
+    ? 'development' : 'production',
 });
 const port = Number(process.env.PORT ?? 3000);
 
