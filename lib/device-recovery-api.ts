@@ -11,7 +11,7 @@ import type { DeviceKeyDiagnosticPhase, DeviceKeyDiagnosticReport } from './star
 // The same dependency-free CommonJS policy is consumed by app.config at build time.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { isAllowedMobileApi } = require('./api-transport-policy.cjs') as {
-    isAllowedMobileApi(raw: string, environment: string): boolean;
+    isAllowedMobileApi(raw: string, environment: string, developmentApiOrigin?: string): boolean;
 };
 
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
@@ -42,12 +42,12 @@ function randomNonce() {
 }
 
 export function createDeviceRecoveryApi(apiUrl: string | undefined, supabaseUrl: string | undefined,
-    environment?: string): ManagedDeviceApi {
+    environment?: string, developmentApiOrigin?: string): ManagedDeviceApi {
     const issuer = () => new URL('/auth/v1', supabaseUrl).href;
     let enrolled: string | undefined;
     let lastDeviceKeyDiagnosticReport: DeviceKeyDiagnosticReport | undefined;
     function endpoint() {
-        if (!apiUrl || !environment || !isAllowedMobileApi(apiUrl, environment)) {
+        if (!apiUrl || !environment || !isAllowedMobileApi(apiUrl, environment, developmentApiOrigin)) {
             throw tagStartupDiagnostic(new Error('Secure device recovery API required'), 'RECOVERY_API_CONFIGURATION_INVALID');
         }
         try { return new URL(normalizeApiBase(apiUrl)!); }

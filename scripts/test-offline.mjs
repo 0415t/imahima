@@ -13,6 +13,8 @@ const files = [
   'tests/test-availability-display.ts',
   'tests/test-chat-message-notifications.ts',
   'tests/test-api-docker-image-config.mjs',
+  'tests/test-chat-notification-response.ts',
+  'tests/test-android-chat-navigation.ts',
   'tests/test-chat-state.ts',
   'tests/test-operation-lock.ts',
   'tests/test-invite-sharing.ts',
