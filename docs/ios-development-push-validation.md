@@ -117,3 +117,19 @@
 - https://docs.expo.dev/versions/v57.0.0/sdk/notifications/
 - https://docs.expo.dev/build/internal-distribution/
 - https://docs.expo.dev/develop/development-builds/introduction/
+
+## 2026-12-11 iOS実機Push検証記録
+
+### 実機で確認した結果
+
+- EAS Development Build: `8ff67ce0-1b39-4810-a8c4-f6d944b83248`（iOS / development / internal）。ビルド対象コミットは `2fdad72c1a2a86acb7f3ccf2a67a3f74e643a103`。
+- ユーザー報告に基づき、iPhoneへDevelopment Buildをインストールし、Metroへ接続した状態でPush通知の受信を確認。
+- チャット通知をタップし、対象チャット画面へ遷移することを確認。
+- 開発Railwayのcontrolled-test許可リストにiPhoneのトークンハッシュを追加。既存Android端末の許可は維持した（ユーザー報告）。
+- 生Pushトークン、ハッシュ値、セッション情報はこの記録に含めない。
+
+### 未確認・別管理
+
+- 通知受信とチャット遷移は実機で確認済み。前景・背景・終了状態ごとの受信結果、Expo ticket/receipt、APNs側の個別配送結果は記録されていないため未確認。
+- 30分延長ボタンの表示・操作に関する残課題は別途維持し、この検証では変更していない。
+- この記録は実機結果の追記のみ。iOSソースコード、署名資格情報、本番環境への変更は含まない。
