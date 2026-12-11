@@ -34,7 +34,7 @@ jobs:
 
   ios-native-build:
     needs: detect-changes
-    if: needs.detect-changes.outputs.run-ios == 'true'
+    if: needs.detect-changes.outputs.run_ios == 'true'
     runs-on: macos-latest
     timeout-minutes: 45
     steps:

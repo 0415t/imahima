@@ -9,6 +9,7 @@ import {
 test('wires the detected iOS requirement into the stable gate', () => {
   const workflow = readFileSync(new URL('../../.github/workflows/ios-native.yml', import.meta.url), 'utf8');
   assert.match(workflow, /outputs:\s*\n\s+run_ios: \$\{\{ steps\.detect\.outputs\.run_ios \}\}/);
+  assert.match(workflow, /if: needs\.detect-changes\.outputs\.run_ios == 'true'/);
   assert.match(workflow, /IOS_REQUIRED: \$\{\{ needs\.detect-changes\.outputs\.run_ios \}\}/);
 });
 
