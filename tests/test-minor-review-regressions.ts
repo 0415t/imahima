@@ -970,3 +970,80 @@ it('keeps a newer chat history loading when an older request settles, then clear
     assert.doesNotMatch(render(), /hello/);
   } finally { cleanup?.(); }
 });
+
+for (const platform of ['android', 'ios', 'web']) {
+  it('opens chat deletion only for an own live message on ' + platform, async () => {
+    const own: ChatMessage = { id: 'mine', room_id: 'group-1', room_seq: '1', last_event_seq: '1', sender: { id: 'self', username: 'Me' }, body: 'my message', created_at: '2026-12-08T00:00:00Z', deleted_at: null };
+    const other: ChatMessage = { ...own, id: 'other', room_seq: '2', sender: { id: 'other-user', username: 'Other' }, body: 'their message' };
+    const tombstone: ChatMessage = { ...own, id: 'deleted', room_seq: '3', body: null, deleted_at: own.created_at };
+    const deleteCalls: string[][] = [];
+    const screen = createFocusedScreen('app/(tabs)/groups/[id]/chat.tsx', {
+      'react-native': { ActivityIndicator: 'spinner', KeyboardAvoidingView: 'keyboard', Modal: 'modal', Platform: { OS: platform }, Pressable: 'pressable', ScrollView: 'scroll', StyleSheet: { create: (value: unknown) => value }, Text: 'text', TextInput: 'input', useWindowDimensions: () => ({ width: 400 }), View: 'view' },
+      'react-native-safe-area-context': { SafeAreaView: 'safe-area' },
+      '@/components/ui/button': { Button: 'button' },
+      '@/constants/design-tokens': { DesignTokens: { colors: { primary: '#16775a', surface: '#fff', text: '#203d36', muted: '#6b7c76', border: '#dfe7df' } } },
+      '@/lib/chat-api': {
+        createClientMessageId: () => 'client-id',
+        getChatHistory: async () => ({ sync_event_seq: '3', messages: [own, other, tombstone] }),
+        getChatUpdates: async () => ({ next_after_event_seq: '4', has_more: false, messages: [] }),
+        sendChatMessage: async () => {},
+        deleteChatMessage: async (roomId: string, messageId: string) => {
+          deleteCalls.push([roomId, messageId]);
+          return { message: { ...own, body: null, deleted_at: own.created_at, last_event_seq: '4' } };
+        },
+      },
+      '@/lib/chat-state': { formatMessageTime: () => '12:00', mergeMessageStates: (current: ChatMessage[], updates: ChatMessage[]) => {
+        const byId = new Map(current.map(item => [item.id, item]));
+        updates.forEach(item => byId.set(item.id, item));
+        return [...byId.values()];
+      } },
+      '@/lib/chat-request-state': { createChatRequestState },
+      '@/lib/groups-api': { getGroup: async () => ({ name: 'Group' }), getGroupMembers: async () => ({ members: [] }) },
+      '@/lib/logout': { logoutFlow: { canUseSession: async () => true } },
+      '@/lib/supabase': { supabase: { auth: { getSession: async () => ({ data: { session: { user: { id: 'self' } } }, error: null }) } } },
+    }, { setInterval: () => 1, clearInterval() {}, setTimeout: () => 1 });
+    const nodes = () => flatten(screen.render());
+    const dialog = () => nodes().find(node => node.type === 'modal')!;
+    const action = (title: string) => nodes().find(node => node.type === 'button' && node.props?.title === title)!;
+    const bubble = (body: string) => nodes().find(node => node.children?.some(child => {
+      const text = child as { type?: string; children?: unknown[] } | null;
+      return text?.type === 'text' && text.children?.includes(body);
+    }))!;
+    const open = () => {
+      if (platform === 'web') {
+        const button = nodes().find(node => node.props?.accessibilityLabel === 'メッセージを削除');
+        assert.ok(button, 'web retains the visible delete action');
+        assert.equal(bubble('my message').props?.onLongPress, undefined);
+        (button.props?.onPress as () => void)();
+      } else {
+        assert.equal(nodes().some(node => node.props?.accessibilityLabel === 'メッセージを削除'), false, 'native hides the permanent delete action');
+        const message = bubble('my message');
+        assert.equal(message.type, 'pressable');
+        assert.equal(typeof message.props?.onLongPress, 'function', 'own message supports long press');
+        assert.equal(message.props?.onPress, undefined, 'ordinary taps do not delete');
+        (message.props?.onLongPress as () => void)();
+      }
+    };
+    try {
+      screen.render(); await setImmediate(); await setImmediate();
+      assert.equal(dialog().props?.visible, false);
+      assert.equal(bubble('their message').props?.onLongPress, undefined);
+      assert.equal(bubble('このメッセージは削除されました').props?.onLongPress, undefined);
+      open();
+      assert.equal(dialog().props?.visible, true);
+      assert.equal(deleteCalls.length, 0, 'opening the menu must wait for confirmation');
+      (action('キャンセル').props?.onPress as () => void)();
+      assert.equal(dialog().props?.visible, false);
+      assert.equal(deleteCalls.length, 0, 'cancel never calls the API');
+      open();
+      (dialog().props?.onRequestClose as () => void)();
+      assert.equal(dialog().props?.visible, false, 'system dismissal cancels');
+      open();
+      (action('削除する').props?.onPress as () => void)();
+      await setImmediate(); await setImmediate();
+      assert.deepEqual(deleteCalls, [['group-1', 'mine']]);
+      assert.equal(dialog().props?.visible, false);
+      assert.equal(nodes().some(node => node.type === 'text' && node.children?.includes('my message')), false, 'existing deletion updates the message');
+    } finally { screen.unmount(); }
+  });
+}
