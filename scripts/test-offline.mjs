@@ -11,6 +11,7 @@ const files = [
   'tests/test-signup-display-name.ts',
   'tests/test-availability-display.ts',
   'tests/test-chat-message-notifications.ts',
+  'tests/test-api-docker-image-config.mjs',
   'tests/test-chat-state.ts',
   'tests/test-operation-lock.ts',
   'tests/test-invite-sharing.ts',

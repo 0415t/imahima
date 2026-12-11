@@ -1,0 +1,19 @@
+FROM node:24.15.0-bookworm-slim
+
+WORKDIR /app
+COPY --chown=node:node server/package.json server/package-lock.json /app/server/
+
+WORKDIR /app/server
+USER node
+RUN node --version && npm --version && npm ci --include=dev
+
+WORKDIR /app
+COPY --chown=node:node server/ /app/server/
+COPY --chown=node:node scripts/db/native-login-settings.mjs scripts/db/provision-core.mjs scripts/db/native-logins-core.mjs scripts/db/ledger.mjs scripts/db/provision-catalog.sql /app/scripts/db/
+COPY --chown=node:node verification/issue35/sql-transactions.mjs /app/verification/issue35/
+COPY --chown=node:node supabase/management/migration-ledger.json /app/supabase/management/migration-ledger.json
+COPY --chown=node:node supabase/migrations/ /app/supabase/migrations/
+
+ENV NODE_ENV=production
+EXPOSE 3000
+CMD ["sh", "-c", "node /app/scripts/db/native-login-settings.mjs write-ca && exec npm --prefix /app/server start"]

@@ -13,6 +13,19 @@ One Railway service (Railpack, Node 24.15.0 / npm 11.12.1) serves everything fro
 The server runs with `tsx` (a regular dependency) via `npm run server`. In production it refuses to start if
 `dist/index.html` is missing.
 
+The separate development Railway API uses `NODE_ENV=production` for runtime hardening with
+`IMAHIMA_SERVER_MODE=api-only` and `IMAHIMA_TARGET_ENV=development`. It does not build or serve Web files.
+Startup requires the exact development Supabase project, both dedicated development LOGIN URLs with
+verified TLS, the development CA, the recovery challenge secret, and Railway edge IP trust. Missing or
+mismatched values fail startup; live LOGIN role and membership checks remain enforced on verifier requests.
+There is no production-target fallback. Keep all notification workers off
+and `PUSH_DELIVERY_MODE=disabled` for the initial deployment. Enabling controlled-test delivery is a later,
+separately reviewed operation and requires hashes for the managed test device tokens.
+
+For the API-only service, do not run the Web export or the production-bound `verify-runtime` command. Use
+the start command `node scripts/db/native-login-settings.mjs write-ca && npm run server`; the API runtime
+checks its API-only target at startup and the device verifier checks the dedicated LOGIN roles on requests.
+
 ## Build and start
 
 | Step | Command |

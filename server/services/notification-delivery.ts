@@ -37,14 +37,15 @@ export function controlledTestDeliveryPolicy(env: Record<string, string | undefi
         && loopback.has(actual.hostname) && actual.origin === expected.origin;
     } catch { return false; }
   };
-  const controlledOriginAllowed = env.NODE_ENV === 'development'
+  const controlledOriginAllowed = env.NODE_ENV === 'production' && env.IMAHIMA_TARGET_ENV === 'development'
     ? sameHttpsOrigin(env.SUPABASE_URL, env.PUSH_CONTROLLED_SUPABASE_URL)
       && sameHttpsOrigin(env.SUPABASE_URL, developmentSupabaseOrigin)
+      && env.PUSH_EMERGENCY_STOP === 'false' && env.PUSH_PRODUCTION_ENABLED === 'false'
     : env.NODE_ENV === 'test' && sameLoopbackTestOrigin();
   const controlledTestEnabled = controlledOriginAllowed && env.PUSH_DELIVERY_MODE === 'controlled-test'
     && hashes.size > 0 && [...hashes].every(value => /^[a-f0-9]{64}$/.test(value));
   return (target: DeliveryTarget) => {
-    if (env.NODE_ENV === 'production') {
+    if (env.NODE_ENV === 'production' && env.IMAHIMA_TARGET_ENV !== 'development') {
       return env.PUSH_DELIVERY_MODE === 'production'
         && env.PUSH_PRODUCTION_ENABLED === 'true'
         && env.PUSH_EMERGENCY_STOP === 'false'

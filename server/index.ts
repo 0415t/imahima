@@ -57,9 +57,10 @@ const recoveryPool = verifierPool && recoveryDatabaseUrl && recoverySecret
   ? createDeviceVerifierPool(recoveryDatabaseUrl) : undefined;
 const deviceVerifier = verifierPool ? deviceVerifierRouter(verifierPool, issuer, claimsLookup, Boolean(recoveryPool)) : undefined;
 const recoveryRouter = recoveryPool ? logoutRecoveryRouter(recoveryPool, issuer, recoverySecret) : undefined;
-const webRoot = webRootFromEnv(process.env);
+const apiOnly = process.env.IMAHIMA_SERVER_MODE === 'api-only';
+const webRoot = apiOnly ? undefined : webRootFromEnv(process.env);
 // Production must serve the Web export; local API development may run without it.
-if (process.env.NODE_ENV === 'production') assertWebRoot(webRoot);
+if (process.env.NODE_ENV === 'production' && !apiOnly) assertWebRoot(webRootFromEnv(process.env));
 const app = createApp({
   getUserId,
   authenticateNotificationSession: verifierPool ? notificationSessionAuthenticator(verifierPool, issuer, claimsLookup) : undefined,

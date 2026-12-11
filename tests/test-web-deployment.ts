@@ -203,6 +203,69 @@ describe('server environment validation', () => {
     assert.ok(warned.warnings.some((message) => message.includes('CHAT_MESSAGE_NOTIFICATIONS_ENABLED')));
     assert.ok(warned.warnings.some((message) => message.includes('PUSH_PRODUCTION_ENABLED') && message.includes('PUSH_EMERGENCY_STOP')));
   });
+
+  it('allows an API-only production runtime only for the exact development Supabase and required security roles', () => {
+    const apiOnly = {
+      ...valid,
+      NODE_ENV: 'production',
+      IMAHIMA_SERVER_MODE: 'api-only',
+      IMAHIMA_TARGET_ENV: 'development',
+      SUPABASE_URL: 'https://wkghgmjennvlcrnuthtd.supabase.co',
+      DEVICE_VERIFIER_DATABASE_URL: 'postgresql://imahima_device_api_login.wkghgmjennvlcrnuthtd:secret@aws-0-us-east-1.pooler.supabase.com:5432/postgres?sslmode=verify-full&sslrootcert=%2Ftmp%2Fimahima-supabase-db-ca.crt',
+      DEVICE_RECOVERY_DATABASE_URL: 'postgresql://imahima_logout_recovery_api_login.wkghgmjennvlcrnuthtd:secret@aws-0-us-east-1.pooler.supabase.com:5432/postgres?sslmode=verify-full&sslrootcert=%2Ftmp%2Fimahima-supabase-db-ca.crt',
+      SUPABASE_DB_CA_BASE64: 'QQ==',
+      DEVICE_RECOVERY_CHALLENGE_SECRET: 'a'.repeat(64),
+      TRUST_RAILWAY_EDGE_IP: 'true',
+      PUSH_DELIVERY_MODE: 'disabled', PUSH_PRODUCTION_ENABLED: 'false', PUSH_EMERGENCY_STOP: 'true',
+      FREE_END_NOTIFICATIONS_ENABLED: 'false', MEMBER_FREE_NOTIFICATIONS_ENABLED: 'false', CHAT_MESSAGE_NOTIFICATIONS_ENABLED: 'false',
+    };
+    assert.deepEqual(validateServerEnv(apiOnly).errors, []);
+    for (const change of [
+      { IMAHIMA_TARGET_ENV: undefined },
+      { IMAHIMA_TARGET_ENV: 'production' },
+      { SUPABASE_URL: 'https://production.example.supabase.co' },
+      { SUPABASE_URL: 'https://wkghgmjennvlcrnuthtd.supabase.co/path' },
+      { NODE_ENV: 'development' },
+      { NODE_TLS_REJECT_UNAUTHORIZED: '0' },
+      { DEVICE_VERIFIER_DATABASE_URL: undefined },
+      { DEVICE_RECOVERY_DATABASE_URL: undefined },
+      { SUPABASE_DB_CA_BASE64: undefined },
+      { DEVICE_RECOVERY_CHALLENGE_SECRET: undefined },
+      { TRUST_RAILWAY_EDGE_IP: 'false' },
+      { CHAT_MESSAGE_NOTIFICATIONS_ENABLED: 'true' },
+      { FREE_END_NOTIFICATIONS_ENABLED: undefined },
+      { PUSH_EMERGENCY_STOP: undefined },
+      { PUSH_PRODUCTION_ENABLED: undefined },
+    ]) assert.notDeepEqual(validateServerEnv({ ...apiOnly, ...change }).errors, []);
+    assert.deepEqual(validateServerEnv({ ...apiOnly, DEVICE_VERIFIER_DATABASE_URL: 'postgresql://role:secret@db.other.supabase.co/postgres' }).errors.length > 0, true);
+    assert.ok(validateServerEnv({ ...apiOnly, DEVICE_RECOVERY_DATABASE_URL: apiOnly.DEVICE_VERIFIER_DATABASE_URL }).errors.length > 0);
+    assert.ok(!JSON.stringify(validateServerEnv({ ...apiOnly, DEVICE_RECOVERY_DATABASE_URL: 'postgresql://secret:password@wrong.invalid/db' })).includes('password'));
+  });
+
+  it('preserves legacy production combined mode defaults and rejects unknown mode values', () => {
+    assert.deepEqual(validateServerEnv({ ...valid, NODE_ENV: 'production', GROUP_RATE_SECRET: 'y', TRUST_RAILWAY_EDGE_IP: 'true' }),
+      { errors: [], warnings: [] });
+    assert.ok(validateServerEnv({ ...valid, NODE_ENV: 'production', IMAHIMA_SERVER_MODE: 'other' }).errors.length > 0);
+    assert.ok(validateServerEnv({ ...valid, NODE_ENV: 'production', IMAHIMA_TARGET_ENV: 'development' }).errors.length > 0);
+  });
+});
+
+describe('API-only app surface', () => {
+  it('serves health and authenticated API routes without mounting Web files', async () => {
+    const unused = async () => { throw new Error('unexpected dependency call'); };
+    const server = createServer(createApp({ getUserId: unused } as never));
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+      assert.deepEqual(await (await fetch(`${origin}/api/health`)).json(), { ok: true });
+      assert.equal((await fetch(`${origin}/`)).status, 404);
+      assert.equal((await fetch(`${origin}/api/profiles/me/is-free`, { method: 'PUT' })).status, 401);
+    } finally {
+      server.close();
+      await once(server, 'close');
+    }
+  });
 });
 
 describe('client API base URL', () => {
