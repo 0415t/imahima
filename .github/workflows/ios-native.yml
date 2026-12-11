@@ -1,0 +1,123 @@
+name: iOS Native CI
+
+on:
+  pull_request:
+    branches: [main, feat/figma-integration, feat/figma-auth, feat/figma-home, feat/figma-groups, feat/figma-chat, feat/figma-account]
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  detect-changes:
+    # Manual runs on main create a check suite for Railway's deployment commit.
+    # Keep that run entirely skipped so it cannot delay Wait for CI.
+    if: ${{ github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run-ios: ${{ steps.detect.outputs.run_ios }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - name: Test iOS change detection
+        run: node --test tests/ci/ios-change-detection.test.mjs
+      - name: Detect iOS-relevant changes
+        id: detect
+        run: node scripts/ci/ios-change-detection.mjs
+
+  ios-native-build:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.run-ios == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Measure macOS runner disk usage (start)
+        run: |
+          df -h /
+          for path in "$GITHUB_WORKSPACE" "$HOME/Library/Developer/Xcode/DerivedData" "$HOME/Library/Caches/CocoaPods"; do
+            if [ -e "$path" ]; then du -sh "$path"; fi
+          done
+      - run: npm ci
+      - name: Measure macOS runner disk usage (after npm install)
+        run: |
+          df -h /
+          du -sh "$GITHUB_WORKSPACE/node_modules" 2>/dev/null || true
+      - name: Generate the iOS project with non-secret validation values
+        env:
+          IMAHIMA_APP_ENV: development
+          EXPO_PUBLIC_SUPABASE_URL: https://wkghgmjennvlcrnuthtd.supabase.co
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: sb_publishable_ci_dummy
+          EXPO_PUBLIC_API_URL: http://192.168.1.2:3000
+        run: npx expo prebuild --platform ios --no-install --non-interactive
+      - name: Install iOS pods
+        run: pod install --project-directory=ios
+      - name: Measure macOS runner disk usage (after CocoaPods)
+        run: |
+          df -h /
+          for path in ios/Pods "$HOME/Library/Caches/CocoaPods"; do
+            if [ -e "$path" ]; then du -sh "$path"; fi
+          done
+      - name: Verify the local DeviceKey pod is included
+        run: grep -q 'DeviceKey' ios/Podfile.lock
+      - name: Run Foundation and identity-record Swift behavior tests
+        run: swift test --package-path modules/device-key
+      - name: Compile the generated iOS Simulator target without signing
+        run: xcodebuild -workspace ios/imahima.xcworkspace -scheme imahima -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+      - name: Measure macOS runner disk usage (final)
+        if: always()
+        run: |
+          df -h /
+          for path in "$GITHUB_WORKSPACE" "$HOME/Library/Developer/Xcode/DerivedData" "$HOME/Library/Caches/CocoaPods"; do
+            if [ -e "$path" ]; then du -sh "$path"; fi
+          done
+
+  ios-native:
+    name: ios-native
+    if: ${{ always() && (github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/main') }}
+    needs: [detect-changes, ios-native-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Enforce the iOS validation result
+        env:
+          DETECTION_RESULT: ${{ needs.detect-changes.result }}
+          IOS_REQUIRED: ${{ needs.detect-changes.outputs.run_ios }}
+          IOS_BUILD_RESULT: ${{ needs.ios-native-build.result }}
+        run: |
+          if [ "$DETECTION_RESULT" != "success" ]; then
+            echo "iOS change detection did not succeed"
+            exit 1
+          fi
+
+          case "$IOS_REQUIRED" in
+            true)
+              if [ "$IOS_BUILD_RESULT" != "success" ]; then
+                echo "iOS validation was required but did not succeed"
+                exit 1
+              fi
+              ;;
+            false)
+              if [ "$IOS_BUILD_RESULT" != "skipped" ]; then
+                echo "iOS validation was not required but did not skip"
+                exit 1
+              fi
+              ;;
+            *)
+              echo "iOS change detection returned an invalid result"
+              exit 1
+              ;;
+          esac
+
+          echo "iOS native validation gate passed"

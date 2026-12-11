@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
     branches: [main, feat/figma-integration, feat/figma-auth, feat/figma-home, feat/figma-groups, feat/figma-chat, feat/figma-account]
+  merge_group:
+    types: [checks_requested]
 
 permissions:
   contents: read
@@ -160,29 +162,3 @@ jobs:
           if grep -rl "dummy-service-role-secret-7f3a9c\|dummy-challenge-secret-7f3a9c\|dummy-rate-secret-7f3a9c" dist; then
             echo "server-only secret leaked into dist"; exit 1
           fi
-
-  ios-native:
-    runs-on: macos-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .node-version
-          cache: npm
-      - run: npm ci
-      - name: Generate the iOS project with non-secret validation values
-        env:
-          IMAHIMA_APP_ENV: development
-          EXPO_PUBLIC_SUPABASE_URL: https://wkghgmjennvlcrnuthtd.supabase.co
-          EXPO_PUBLIC_SUPABASE_ANON_KEY: sb_publishable_ci_dummy
-          EXPO_PUBLIC_API_URL: http://192.168.1.2:3000
-        run: npx expo prebuild --platform ios --no-install --non-interactive
-      - name: Install iOS pods
-        run: pod install --project-directory=ios
-      - name: Verify the local DeviceKey pod is included
-        run: grep -q 'DeviceKey' ios/Podfile.lock
-      - name: Run Foundation and identity-record Swift behavior tests
-        run: swift test --package-path modules/device-key
-      - name: Compile the generated iOS Simulator target without signing
-        run: xcodebuild -workspace ios/imahima.xcworkspace -scheme imahima -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
