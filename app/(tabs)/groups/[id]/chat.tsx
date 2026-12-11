@@ -199,13 +199,17 @@ export default function GroupChatScreen() {
           {!loading && !error && messages.length === 0 ? <Text style={styles.empty}>まだメッセージはありません。</Text> : null}
           {messages.map(message => {
             const own = message.sender?.id === userId;
+            const canLongPressDelete = Platform.OS !== 'web' && own && message.body !== null;
+            const Bubble = canLongPressDelete ? Pressable : View;
             return <View key={message.id} style={[styles.message, own ? styles.ownMessage : styles.otherMessage]}>
               {!own && message.sender ? <Text style={styles.sender}>{message.sender.username}</Text> : null}
               <View style={[styles.messageRow, own && styles.ownRow]}>
-                {own && message.body !== null ? <Pressable accessibilityRole="button" accessibilityLabel="メッセージを削除" style={styles.deleteMessage} onPress={() => setSelectedMessage(message)}><Text style={styles.deleteText}>削除</Text></Pressable> : null}
-                <View style={[styles.bubble, own ? styles.ownBubble : styles.otherBubble]}>
+                {Platform.OS === 'web' && own && message.body !== null ? <Pressable accessibilityRole="button" accessibilityLabel="メッセージを削除" style={styles.deleteMessage} onPress={() => setSelectedMessage(message)}><Text style={styles.deleteText}>削除</Text></Pressable> : null}
+                <Bubble style={[styles.bubble, own ? styles.ownBubble : styles.otherBubble]}
+                  onLongPress={canLongPressDelete ? () => setSelectedMessage(message) : undefined}
+                  accessibilityHint={canLongPressDelete ? '長押しで削除メニューを表示' : undefined}>
                   <Text style={[styles.messageText, own && styles.ownText]}>{message.body ?? 'このメッセージは削除されました'}</Text>
-                </View>
+                </Bubble>
               </View>
               <Text style={styles.time}>{formatMessageTime(message.created_at)}</Text>
             </View>;
