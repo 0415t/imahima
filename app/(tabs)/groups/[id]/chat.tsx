@@ -206,6 +206,10 @@ export default function GroupChatScreen() {
               <View style={[styles.messageRow, own && styles.ownRow]}>
                 {Platform.OS === 'web' && own && message.body !== null ? <Pressable accessibilityRole="button" accessibilityLabel="メッセージを削除" style={styles.deleteMessage} onPress={() => setSelectedMessage(message)}><Text style={styles.deleteText}>削除</Text></Pressable> : null}
                 <Bubble style={[styles.bubble, own ? styles.ownBubble : styles.otherBubble]}
+                  accessibilityActions={canLongPressDelete ? [{ name: 'delete', label: '削除' }] : undefined}
+                  onAccessibilityAction={canLongPressDelete ? event => {
+                    if (event.nativeEvent.actionName === 'delete') setSelectedMessage(message);
+                  } : undefined}
                   onLongPress={canLongPressDelete ? () => setSelectedMessage(message) : undefined}
                   accessibilityHint={canLongPressDelete ? '長押しで削除メニューを表示' : undefined}>
                   <Text style={[styles.messageText, own && styles.ownText]}>{message.body ?? 'このメッセージは削除されました'}</Text>

@@ -320,7 +320,9 @@ test('Real Supabase and Express notification workers to mocked Expo', {timeout:4
         const actor=/^(idempotent|rapid [123])$/.test(stored)?'off':'sender';
         const groupName=stack.query(`SELECT room_name FROM public.rooms WHERE id=${sqlLiteral(row.room_id)};`);
         assert.equal(message.body,groupName+' / '+actor+': '+stored);
-        assert.deepEqual(message.data,{version:1,type:'chat_message',roomId:row.room_id,messageId:row.message_id,notificationId:row.id});
+        const createdAt=Number(stack.query(`SELECT floor(extract(epoch FROM message_created_at))*1000 FROM public.chat_message_notifications WHERE id=${sqlLiteral(row.id)};`));
+        assert.deepEqual(message.data,{version:1,type:'chat_message',roomId:row.room_id,messageId:row.message_id,notificationId:row.id,
+          recipientUserId:row.recipient_user_id,messageCreatedAt:createdAt});
         assert.equal(row.accepted_count,1);
         assert.equal(row.attempts,1);
       }
