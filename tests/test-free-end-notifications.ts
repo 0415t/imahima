@@ -55,6 +55,35 @@ function createMocks(overrides: Partial<FreeEndNotificationDependencies> = {}) {
 }
 
 describe('free-end notification poller', () => {
+  it('sends a visible reminder without action buttons through authorized Expo delivery', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-07T11:55:00.000Z') });
+    const payloads: unknown[] = [];
+    t.mock.method(globalThis, 'fetch', async (_url: string, init?: RequestInit) => {
+      payloads.push(...JSON.parse(init?.body as string));
+      return Response.json({ data: [{ status: 'ok', id: 'ticket' }] });
+    });
+    const sendAuthorized = createAuthorizedNotificationSender({
+      allowTarget: () => true,
+      async authorize() {
+        return { eligible: true, cursor: null, targets: [{
+          id: 'device-1', token: 'ExponentPushToken[device-1]', userId: 'user-1',
+          installationId: 'install', generation: '1', revision: '1', version: 'v',
+        }] };
+      },
+      async deleteInvalid() { assert.fail('Successful delivery must not remove the token'); },
+    })('free_end');
+    const { dependencies, log } = createMocks({ sendAuthorized });
+
+    await createFreeEndNotificationPoller(dependencies).runOnce();
+
+    assert.deepEqual(payloads, [{
+      to: 'ExponentPushToken[device-1]', sound: 'default', title: 'imahima',
+      body: '暇な時間がもうすぐ終了します。', expiration: 1794052800,
+      data: { type: 'free_end', expectedFreeUntil: '2026-11-07T12:00:00.000Z', notificationId: 'claim-1' },
+    }]);
+    assert.equal(log.completions[0]?.status, 'sent');
+  });
+
   for (const minutes of [1, 2, 3, 4, 5]) {
     it(`uses a time-independent reminder for a ${minutes}-minute timer`, async () => {
       const freeUntil = new Date(Date.now() + minutes * 60_000).toISOString();
@@ -128,7 +157,7 @@ describe('free-end notification poller', () => {
     assert.deepEqual(log.tokenFetches, ['user-1']);
     assert.equal(log.sends.length, 1);
     assert.deepEqual(log.sends[0].tokens, ['ExponentPushToken[device-1]']);
-    assert.equal(log.sends[0].message.categoryId, 'free_end');
+    assert.equal(Object.hasOwn(log.sends[0].message, 'categoryId'), false);
     assert.equal(log.sends[0].message.data?.type, 'free_end');
     assert.equal(log.sends[0].message.data?.expectedFreeUntil, baseClaim.freeUntil);
     assert.equal(log.sends[0].message.data?.notificationId, baseClaim.claimId);

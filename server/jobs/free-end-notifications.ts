@@ -136,7 +136,8 @@ export function createFreeEndNotificationPoller(
     const outbound = {
       title: message.title,
       body: message.body,
-      categoryId: 'free_end',
+      // Temporarily omit categoryId to hide the 30-minute action on Android/iOS.
+      // Re-enable in a separate PR by restoring categoryId: 'free_end'.
       ...(dependencies.sendAuthorized ? { expiration } : {}),
       data: {
         type: 'free_end',
