@@ -145,6 +145,7 @@ function createScreen() {
     },
     Date: class extends Date { static now() { return now; } },
     setInterval(callback: () => void) { refresh = callback; return 1; }, clearInterval() {},
+    __DEV__: false,
   });
   const render = () => { cursor = 0; callbackCursor = 0; dirty = false; return JSON.stringify(screen.default()); };
   return {
@@ -675,7 +676,7 @@ for (const outcome of ['success', 'failure'] as const) {
 
 
 function startupLayout(failure: 'throw' | 'error', initialEvent = false, platform = 'android', signedIn = true,
-  options: { noConfig?: boolean; logoutError?: boolean; deferRead?: boolean; authReadFailure?: boolean; availability?: 'ready' | 'logout-pending' | 'read-failed'; availabilityDiagnostic?: string; availabilityReport?: unknown; prepareFailure?: Error } = {}) {
+  options: { noConfig?: boolean; logoutError?: boolean; deferRead?: boolean; authReadFailure?: boolean; availability?: 'ready' | 'logout-pending' | 'read-failed'; availabilityDiagnostic?: string; availabilityReport?: unknown; prepareFailure?: Error; pushToken?: boolean } = {}) {
   type TestSession = { user: { id: string }; access_token: string };
   let authListener: ((event: string, session: TestSession | null) => void) | undefined;
   let cursor = 0, reads = 0, failed = options.authReadFailure ?? true, prepared = 0, logoutRetries = 0;
@@ -703,6 +704,7 @@ function startupLayout(failure: 'throw' | 'error', initialEvent = false, platfor
   };
   const Stack = Object.assign('stack', { Protected: 'protected', Screen: 'screen' });
   const module = loadSource<{ default(): unknown }>('app/_layout.tsx', {
+    '@/components/android-chat-notification-navigation': { AndroidChatNotificationNavigation: 'android-chat-navigation' },
     react, 'react-native': { ActivityIndicator: 'spinner', Button: 'button', Platform: { OS: platform },
       StyleSheet: { create: (s: unknown) => s } },
     ...(platform === 'web' ? {} : { 'expo-notifications': { addNotificationResponseReceivedListener: () => ({ remove() {} }),
@@ -714,7 +716,7 @@ function startupLayout(failure: 'throw' | 'error', initialEvent = false, platfor
     '@/hooks/use-color-scheme': { useColorScheme: () => 'light' },
     '@/lib/notification-task': { handleFreeEndAction: async () => null },
     '@/lib/session-identity': { jwtSessionId: () => 'session' },
-    '@/lib/push-notifications': { registerNotificationCategories: async () => {}, registerForPushNotificationsAsync: async () => null },
+    '@/lib/push-notifications': { registerNotificationCategories: async () => {}, registerForPushNotificationsAsync: async () => options.pushToken ? 'offline-push-fixture' : null },
     '@/lib/startup-diagnostics': { getStartupDiagnosticCode,
       getStartupDiagnosticReport: (error: unknown) => getStartupDiagnosticReport(error) },
     '@/lib/logout': { logoutFlow: { subscribe() {}, isBlocked: () => Boolean(options.logoutError),
@@ -722,7 +724,8 @@ function startupLayout(failure: 'throw' | 'error', initialEvent = false, platfor
       revision: () => 0, isAuthenticating: () => false, sessionAvailability: async () => options.availability ?? 'ready',
       getSessionAvailabilityDiagnostic: () => options.availabilityDiagnostic,
       getSessionAvailabilityReport: () => options.availabilityReport,
-      prepareSession: async () => { prepared++; if (options.prepareFailure) throw options.prepareFailure; }, signOut: () => { logoutRetries++; } } },
+      prepareSession: async () => { prepared++; if (options.prepareFailure) throw options.prepareFailure; },
+      save: async () => {}, signOut: () => { logoutRetries++; } } },
     '@/lib/supabase': { hasSupabaseConfig: !options.noConfig, supabase: options.noConfig ? null : { auth: {
       onAuthStateChange: (callback: typeof authListener) => {
         authListener = callback;
@@ -737,7 +740,7 @@ function startupLayout(failure: 'throw' | 'error', initialEvent = false, platfor
           error: failed ? Error('Auth storage unavailable') : null };
       },
     } } },
-  }, { React: react });
+  }, { React: react, __DEV__: false });
   let tree: unknown;
   async function render() {
     for (let i = 0; i < 6; i++) {
@@ -776,6 +779,27 @@ function startupLayout(failure: 'throw' | 'error', initialEvent = false, platfor
     signIn() { authListener?.('SIGNED_IN', { user: { id: 'self' }, access_token: 'test' }); },
     close() { effects.forEach(effect => effect?.cleanup?.()); } };
 }
+
+it('mounts chat notification navigation only after Android session preparation', async () => {
+  const screen = startupLayout('error');
+  try {
+    assert.doesNotMatch(await screen.render(), /android-chat-navigation/);
+    screen.retry();
+    assert.match(await screen.render(), /android-chat-navigation/);
+  } finally { screen.close(); }
+});
+it('signals completed Android token registration to the saved-response consumer', async () => {
+  const screen = startupLayout('error', false, 'android', true, { pushToken: true });
+  try {
+    await screen.render(); screen.retry();
+    assert.match(await screen.render(), /"registrationRevision":1/);
+  } finally { screen.close(); }
+});
+for (const platform of ['ios', 'web']) it(`does not mount Android chat notification navigation on ${platform}`, async () => {
+  const screen = startupLayout('error', false, platform);
+  try { await screen.render(); screen.retry(); assert.doesNotMatch(await screen.render(), /android-chat-navigation/); }
+  finally { screen.close(); }
+});
 
 for (const failure of ['throw', 'error'] as const) {
   it(`startup Auth ${failure} reaches a retryable screen without INITIAL_SESSION`, async () => {

@@ -840,6 +840,21 @@ test('review45 rejects an insecure authenticated endpoint before Auth even with 
     }
 });
 
+test('device recovery accepts only the configured development API origin without weakening release checks', () => {
+    const { createDeviceRecoveryApi } = loadSource<{ createDeviceRecoveryApi: typeof import('../lib/device-recovery-api').createDeviceRecoveryApi }>(
+        'lib/device-recovery-api.ts', {
+            'expo-modules-core': { uuid: { v4: randomUUID } }, 'react-native': { Platform: { OS: 'android' } },
+            './session-identity': { jwtSessionId },
+            './startup-diagnostics': { tagStartupDiagnostic: (error: unknown) => error },
+        }, { URL, __DEV__: true });
+    const origin = 'https://imahima-api-dev.up.railway.app';
+    assert.doesNotThrow(() => createDeviceRecoveryApi(origin, 'https://auth.example.test', 'development', origin).validateConfiguration());
+    assert.throws(() => createDeviceRecoveryApi('https://other.up.railway.app', 'https://auth.example.test', 'development', origin).validateConfiguration(),
+        /Secure device recovery API required/);
+    assert.throws(() => createDeviceRecoveryApi(origin, 'https://auth.example.test', 'production', origin).validateConfiguration(),
+        /Secure device recovery API required/);
+});
+
 test('review46 rejects invalid present notification cutoffs while retaining valid and absent behavior', async () => {
     const { a, stored, restart } = managedFixture();
     const flow = restart(); await flow.save(a.user.id, 'ExpoPushToken[test]');

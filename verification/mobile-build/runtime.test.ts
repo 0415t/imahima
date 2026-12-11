@@ -49,6 +49,30 @@ test('native environment exposes its validated build target for transport policy
   assert.equal(nativeEnvironment.environment, 'development');
 });
 
+test('native runtime permits only the configured development HTTPS origin', () => {
+  const apiUrl = 'https://imahima-api-dev.up.railway.app/api';
+  const developmentApiOrigin = 'https://imahima-api-dev.up.railway.app';
+  const bundle = { ...correctEnv, EXPO_PUBLIC_API_URL: apiUrl, EXPO_PUBLIC_DEV_API_ORIGIN: developmentApiOrigin };
+  const { nativeEnvironment } = loadSource<{ nativeEnvironment: typeof settings & { developmentApiOrigin?: string } }>(
+    'lib/native-environment.ts', {
+      'expo-constants': { __esModule: true, default: { expoConfig: { extra: {
+        mobileEnvironment: 'development', mobileBuildSettings: {
+          supabaseUrl: settings.supabaseUrl, supabaseAnonKey: settings.supabaseAnonKey, apiUrl, developmentApiOrigin,
+        },
+      } } } },
+    }, { process: { env: bundle } });
+  assert.equal(nativeEnvironment.apiUrl, apiUrl);
+  assert.equal(nativeEnvironment.developmentApiOrigin, developmentApiOrigin);
+  assert.throws(() => loadSource('lib/native-environment.ts', {
+    'expo-constants': { __esModule: true, default: { expoConfig: { extra: {
+      mobileEnvironment: 'development', mobileBuildSettings: {
+        supabaseUrl: settings.supabaseUrl, supabaseAnonKey: settings.supabaseAnonKey, apiUrl,
+        developmentApiOrigin: 'https://other.up.railway.app',
+      },
+    } } } },
+  }, { process: { env: bundle } }), /Native environment mismatch/);
+});
+
 test('session persistence integration imports a portable Supabase client factory', () => {
   const source = readFileSync('integration/test-session-persistence.ts', 'utf8');
   assert.match(source, /import\('\.\.\/lib\/supabase-client'\)/);

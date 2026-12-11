@@ -9,6 +9,7 @@ import 'react-native-reanimated';
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
+import { AndroidChatNotificationNavigation } from '@/components/android-chat-notification-navigation';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { EntryAuthContext } from '@/lib/entry-auth';
 // バックグラウンドタスクの定義・登録のためモジュールスコープで読み込む
@@ -35,6 +36,7 @@ export default function RootLayout() {
   const [startupDiagnosticCode, setStartupDiagnosticCode] = useState<StartupDiagnosticCode | undefined>();
   const [startupDiagnosticReport, setStartupDiagnosticReport] = useState<DeviceKeyDiagnosticReport | undefined>();
   const [storageRetry, setStorageRetry] = useState(0);
+  const [pushRegistrationRevision, setPushRegistrationRevision] = useState(0);
   const sessionUser = session?.user.id;
   const sessionId = session ? jwtSessionId(session.access_token) : undefined;
   const identity = sessionId ? `${sessionUser}:${sessionId}` : session;
@@ -167,6 +169,7 @@ export default function RootLayout() {
         }
 
         await logoutFlow.save(userId, token);
+        if (isActive && Platform.OS === 'android') setPushRegistrationRevision(value => value + 1);
       } catch (error: unknown) {
         console.log('[push] 取得・保存に失敗しました:', error);
 
@@ -265,6 +268,9 @@ export default function RootLayout() {
               <Stack.Screen name="index" options={{ headerShown: false }} />
             </Stack.Protected>
           </Stack>
+          {Platform.OS === 'android' && ready && session && (
+            <AndroidChatNotificationNavigation session={session} revision={revision} registrationRevision={pushRegistrationRevision} />
+          )}
         </EntryAuthContext.Provider>
       )}
       <StatusBar style="auto" />

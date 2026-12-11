@@ -5,7 +5,7 @@ const configure = require('../../app.config.js');
 const { isAllowedMobileApi } = require('../../lib/api-transport-policy.cjs');
 const base = require('../../app.json').expo;
 const eas = require('../../eas.json');
-const tracked = ['IMAHIMA_APP_ENV', 'EAS_BUILD_PROFILE', 'EAS_BUILD', 'EXPO_PUBLIC_SUPABASE_URL', 'EXPO_PUBLIC_SUPABASE_ANON_KEY', 'EXPO_PUBLIC_API_URL', 'GOOGLE_SERVICES_JSON'];
+const tracked = ['IMAHIMA_APP_ENV', 'EAS_BUILD_PROFILE', 'EAS_BUILD', 'EXPO_PUBLIC_SUPABASE_URL', 'EXPO_PUBLIC_SUPABASE_ANON_KEY', 'EXPO_PUBLIC_API_URL', 'EXPO_PUBLIC_DEV_API_ORIGIN', 'GOOGLE_SERVICES_JSON'];
 const saved = Object.fromEntries(tracked.map(key => [key, process.env[key]]));
 function resolve(env = {}, config = base) {
   for (const key of tracked) delete process.env[key];
@@ -128,6 +128,30 @@ test('production rejects local/wrong origins and preview rejects HTTP', () => {
   }
   resolve({ ...fixture('production'), EXPO_PUBLIC_API_URL: fixture('production').EXPO_PUBLIC_API_URL + '/api/' });
   assert.throws(() => resolve({ ...fixture('preview'), EXPO_PUBLIC_API_URL: fixture().EXPO_PUBLIC_API_URL }), /EXPO_PUBLIC_API_URL/);
+});
+
+test('development accepts one explicitly configured HTTPS API origin and rejects malformed or different origins', () => {
+  const apiOrigin = 'https://imahima-api-dev.up.railway.app';
+  const config = resolve({ ...fixture(), EXPO_PUBLIC_API_URL: apiOrigin + '/api', EXPO_PUBLIC_DEV_API_ORIGIN: apiOrigin });
+  assert.equal(config.extra.mobileBuildSettings.developmentApiOrigin, apiOrigin);
+  assert.equal(isAllowedMobileApi(apiOrigin + '/api', 'development', apiOrigin), true);
+  for (const url of [apiOrigin.replace('https:', 'http:') + '/api', 'https://other.up.railway.app/api']) {
+    assert.equal(isAllowedMobileApi(url, 'development', apiOrigin), false);
+    assert.throws(() => resolve({ ...fixture(), EXPO_PUBLIC_API_URL: url, EXPO_PUBLIC_DEV_API_ORIGIN: apiOrigin }), /EXPO_PUBLIC_API_URL/);
+  }
+  for (const value of [apiOrigin + '/api', apiOrigin + '?x=1', 'https://user:password@imahima-api-dev.up.railway.app', 'http://imahima-api-dev.up.railway.app']) {
+    assert.throws(() => resolve({ ...fixture(), EXPO_PUBLIC_API_URL: apiOrigin + '/api', EXPO_PUBLIC_DEV_API_ORIGIN: value }), /EXPO_PUBLIC_DEV_API_ORIGIN/);
+  }
+});
+
+test('TestFlight production profile ignores development API origin and keeps exact production API pinning', () => {
+  const apiOrigin = 'https://imahima-api-dev.up.railway.app';
+  const production = fixture('production');
+  const config = resolve({ ...production, EAS_BUILD_PROFILE: 'production', EXPO_PUBLIC_DEV_API_ORIGIN: apiOrigin });
+  assert.equal(config.extra.mobileEnvironment, 'production');
+  assert.equal(config.extra.mobileBuildSettings.developmentApiOrigin, undefined);
+  assert.equal(isAllowedMobileApi(apiOrigin + '/api', 'production', apiOrigin), false);
+  assert.throws(() => resolve({ ...production, EXPO_PUBLIC_API_URL: apiOrigin + '/api', EXPO_PUBLIC_DEV_API_ORIGIN: apiOrigin }), /EXPO_PUBLIC_API_URL/);
 });
 
 // Incorrectly sharing development mods with release profiles would permit cleartext/local loads.

@@ -1,5 +1,5 @@
 const { Buffer } = require('node:buffer');
-const { isAllowedMobileApi } = require('../lib/api-transport-policy.cjs');
+const { isAllowedMobileApi, isCanonicalDevelopmentApiOrigin } = require('../lib/api-transport-policy.cjs');
 const projects = {
     development: 'https://wkghgmjennvlcrnuthtd.supabase.co',
     preview: 'https://wkghgmjennvlcrnuthtd.supabase.co',
@@ -36,8 +36,12 @@ function configureMobileBuild(config, env) {
     const supabase = settingUrl(env.EXPO_PUBLIC_SUPABASE_URL, 'EXPO_PUBLIC_SUPABASE_URL');
     requireSetting(supabase.origin === projects[target] && supabase.pathname === '/', 'EXPO_PUBLIC_SUPABASE_URL');
     validatePublicKey(env.EXPO_PUBLIC_SUPABASE_ANON_KEY, supabase.hostname.split('.')[0]);
+    const developmentApiOrigin = target === 'development' ? env.EXPO_PUBLIC_DEV_API_ORIGIN : undefined;
+    if (developmentApiOrigin !== undefined) {
+        requireSetting(isCanonicalDevelopmentApiOrigin(developmentApiOrigin), 'EXPO_PUBLIC_DEV_API_ORIGIN');
+    }
     settingUrl(env.EXPO_PUBLIC_API_URL, 'EXPO_PUBLIC_API_URL');
-    requireSetting(isAllowedMobileApi(env.EXPO_PUBLIC_API_URL, target),
+    requireSetting(isAllowedMobileApi(env.EXPO_PUBLIC_API_URL, target, developmentApiOrigin),
     'EXPO_PUBLIC_API_URL');
     return {
         ...config,
@@ -45,6 +49,7 @@ function configureMobileBuild(config, env) {
             supabaseUrl: env.EXPO_PUBLIC_SUPABASE_URL,
             supabaseAnonKey: env.EXPO_PUBLIC_SUPABASE_ANON_KEY,
             apiUrl: env.EXPO_PUBLIC_API_URL,
+            ...(developmentApiOrigin ? { developmentApiOrigin } : {}),
         } },
         plugins: [...(config.plugins ?? []), ['./plugins/with-development-lan.cjs', { enabled: target === 'development' }]],
     };
