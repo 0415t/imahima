@@ -66,6 +66,7 @@ for (const timing of ['simultaneous', 'after-completion', 'timer-limit', 'timer-
       useEffect(effect: typeof effects[number]) { effects.push(effect); }, createElement() { return null; } };
     const root = loadSource<{ default(): void }>('app/_layout.tsx', {
       '@/components/android-chat-notification-navigation': {},
+      '@/components/ios-chat-notification-navigation': {},
       '@/lib/push-notifications': {}, '@supabase/supabase-js': {},
       'expo-notifications': {
         async getLastNotificationResponseAsync() { return last; },
@@ -138,6 +139,7 @@ it('keeps sign-in mounted and gates authenticated screens until preparation succ
     };
     const root = loadSource<{ default(): void }>('app/_layout.tsx', {
       '@/components/android-chat-notification-navigation': {},
+      '@/components/ios-chat-notification-navigation': {},
       react, 'expo-router': { Stack }, 'expo-notifications': {}, 'expo-status-bar': {},
       '@/lib/entry-auth': { EntryAuthContext: { Provider: 'entry-auth' } },
       '@/lib/startup-diagnostics': { getStartupDiagnosticCode: () => undefined },
