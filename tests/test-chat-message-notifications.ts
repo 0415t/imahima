@@ -84,7 +84,8 @@ describe('chat message Push', () => {
     const family = '👨‍👩‍👧‍👦';
     const m = chatMessagePushMessage(claim, { ...valid, senderName: '\u202e太郎\n', messageBody: family.repeat(81) });
     assert.equal(m.body, `Friends / 太郎: ${family.repeat(80)}…`);
-    assert.deepEqual(m.data, { version: 1, type: 'chat_message', roomId: 'room', messageId: 'message', notificationId: 'n' });
+    assert.deepEqual(m.data, { version: 1, type: 'chat_message', roomId: 'room', messageId: 'message', notificationId: 'n',
+      recipientUserId: 'recipient', messageCreatedAt: (valid.expiration - 300) * 1000 });
     assert.equal(m.expiration, valid.expiration);
     assert.ok(Buffer.byteLength(JSON.stringify(m)) < 3500);
     assert.ok(!JSON.stringify(m.data).includes('太郎'));

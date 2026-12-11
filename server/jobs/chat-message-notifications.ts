@@ -51,7 +51,12 @@ export function chatMessagePushMessage(claim: ChatMessageClaim, validation: Chat
     title: 'imahima',
     body: `${preview(validation.groupName, 30, 'グループ', 400)} / ${preview(validation.senderName, 40, 'メンバー', 400)}: ${preview(validation.messageBody ?? '', 80, '新しいメッセージ', 2000)}`,
     expiration: validation.expiration,
-    data: { version: 1, type: 'chat_message', roomId: claim.roomId, messageId: claim.messageId, notificationId: claim.notificationId },
+    data: { version: 1, type: 'chat_message', roomId: claim.roomId, messageId: claim.messageId, notificationId: claim.notificationId,
+      recipientUserId: claim.recipientUserId,
+      // DB contract: expiration = floor(message_created_at + 5 minutes).
+      // Rounding down is conservative at a new sign-in boundary; never use the
+      // phone's receipt time to admit a delayed notification from an old session.
+      messageCreatedAt: (validation.expiration - 300) * 1000 },
   };
 }
 

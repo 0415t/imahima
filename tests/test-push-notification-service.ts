@@ -208,20 +208,23 @@ describe('Expo push ticket handling', () => {
 it('keeps unverified Push disabled outside an explicit isolated test destination allowlist', async t => {
   const target: DeliveryTarget = { token: tokens[0], id: 'id', userId: 'user', installationId: 'install',
     generation: '1', revision: '1', version: 'v' };
-  const config = { NODE_ENV: 'development', PUSH_DELIVERY_MODE: 'controlled-test',
+  const config = { NODE_ENV: 'production', IMAHIMA_TARGET_ENV: 'development', PUSH_DELIVERY_MODE: 'controlled-test',
     SUPABASE_URL: 'https://wkghgmjennvlcrnuthtd.supabase.co',
     PUSH_CONTROLLED_SUPABASE_URL: 'https://wkghgmjennvlcrnuthtd.supabase.co',
+    PUSH_EMERGENCY_STOP: 'false', PUSH_PRODUCTION_ENABLED: 'false',
     PUSH_CONTROLLED_TOKEN_SHA256: createHash('sha256').update(target.token).digest('hex') };
   assert.equal(controlledTestDeliveryPolicy(config)(target), true);
-  for (const overrides of [{ NODE_ENV: 'production' }, { NODE_ENV: undefined }, { NODE_ENV: 'staging' },
+  for (const overrides of [{ IMAHIMA_TARGET_ENV: undefined }, { IMAHIMA_TARGET_ENV: 'production' },
+    { NODE_ENV: 'development' }, { NODE_ENV: undefined }, { NODE_ENV: 'staging' },
     { SUPABASE_URL: 'https://dynamic-trust-production-98aaf997.up.railway.app',
       PUSH_CONTROLLED_SUPABASE_URL: 'https://dynamic-trust-production-98aaf997.up.railway.app' },
-    { PUSH_DELIVERY_MODE: undefined },
+    { PUSH_DELIVERY_MODE: undefined }, { PUSH_EMERGENCY_STOP: undefined }, { PUSH_EMERGENCY_STOP: 'true' },
+    { PUSH_PRODUCTION_ENABLED: 'true' },
     { PUSH_CONTROLLED_SUPABASE_URL: 'https://other.invalid' }, { PUSH_CONTROLLED_TOKEN_SHA256: 'invalid' },
     { PUSH_CONTROLLED_TOKEN_SHA256: '' }]) {
     assert.equal(controlledTestDeliveryPolicy({ ...config, ...overrides })(target), false);
   }
-  const localTest = { ...config, NODE_ENV: 'test', SUPABASE_URL: 'http://127.0.0.1:54321',
+  const localTest = { ...config, NODE_ENV: 'test', IMAHIMA_TARGET_ENV: undefined, SUPABASE_URL: 'http://127.0.0.1:54321',
     PUSH_CONTROLLED_SUPABASE_URL: 'http://127.0.0.1:54321' };
   assert.equal(controlledTestDeliveryPolicy(localTest)(target), true);
   assert.equal(controlledTestDeliveryPolicy({ ...localTest, SUPABASE_URL: 'https://remote.test',

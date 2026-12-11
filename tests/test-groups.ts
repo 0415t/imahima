@@ -47,7 +47,7 @@ describe('Group API authorization and contracts', () => {
       getUserId: token => deps.getUserId(token),
       isMember: (actor, room) => deps.isMember(actor, room),
       execute: async operation => { chatCalls.push(operation); return { status: operation === 'send' ? 201 : 200, data: { ok: true } }; },
-    }));
+    }, undefined, undefined, undefined, { targetEnvironment: 'development' }));
     server.listen(0, '127.0.0.1'); await once(server, 'listening');
     const address = server.address(); assert.ok(address && typeof address !== 'string');
     base = `http://127.0.0.1:${address.port}/api/groups`;
@@ -62,6 +62,49 @@ describe('Group API authorization and contracts', () => {
       assert.equal((await fetch(base + path, { method })).status, 401);
     }
     assert.equal(calls.length, 0); assert.equal(rateCalls.length, 0);
+  });
+  it('answers the exact development web preflight before API authentication', async () => {
+    const response = await fetch(base, { method: 'OPTIONS', headers: {
+      Origin: 'http://localhost:8082',
+      'Access-Control-Request-Method': 'POST',
+      'Access-Control-Request-Headers': 'authorization,content-type',
+    } });
+    assert.equal(response.status, 204);
+    assert.equal(response.headers.get('access-control-allow-origin'), 'http://localhost:8082');
+    assert.match(response.headers.get('access-control-allow-methods') ?? '', /\bPOST\b/);
+    assert.match(response.headers.get('access-control-allow-headers') ?? '', /authorization/i);
+    assert.match(response.headers.get('access-control-allow-headers') ?? '', /content-type/i);
+    assert.equal(await response.text(), '');
+    assert.equal(calls.length, 0); assert.equal(rateCalls.length, 0);
+  });
+  it('does not grant CORS to another origin', async () => {
+    const response = await fetch(base, { method: 'OPTIONS', headers: {
+      Origin: 'http://localhost:8083', 'Access-Control-Request-Method': 'POST',
+    } });
+    assert.equal(response.headers.get('access-control-allow-origin'), null);
+  });
+  it('keeps bearer authentication on actual requests from the allowed origin', async () => {
+    const response = await fetch(base, { method: 'POST', headers: {
+      Origin: 'http://localhost:8082', 'Content-Type': 'application/json',
+    }, body: JSON.stringify({ name: 'test group' }) });
+    assert.equal(response.status, 401);
+    assert.equal(response.headers.get('access-control-allow-origin'), 'http://localhost:8082');
+    assert.equal(calls.length, 0); assert.equal(rateCalls.length, 0);
+  });
+  it('does not add CORS permission headers in production', async () => {
+    const productionApp = createApp({} as never, undefined, undefined, undefined, undefined, undefined,
+      { targetEnvironment: 'production' });
+    const productionServer = createServer(productionApp);
+    productionServer.listen(0, '127.0.0.1'); await once(productionServer, 'listening');
+    try {
+      const address = productionServer.address(); assert.ok(address && typeof address !== 'string');
+      const response = await fetch(`http://127.0.0.1:${address.port}/api/unknown`, {
+        method: 'OPTIONS', headers: { Origin: 'http://localhost:8082', 'Access-Control-Request-Method': 'POST' },
+      });
+      assert.equal(response.headers.get('access-control-allow-origin'), null);
+    } finally {
+      productionServer.close(); await once(productionServer, 'close');
+    }
   });
   it('rejects invalid authentication before database access', async () => {
     deps.getUserId = async () => ({ userId: null, error: new AuthApiError('test invalid JWT', 403, 'bad_jwt') });
