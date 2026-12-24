@@ -3,6 +3,7 @@ import { mkdirSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 const files = [
+  'tests/test-portfolio.mjs',
   'tests/ci/ios-change-detection.test.mjs',
   'tests/test-auth-classification.ts',
   'tests/test-auth-form-validation.ts',
